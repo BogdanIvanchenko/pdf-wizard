@@ -86,14 +86,14 @@ export function TextPageDialog({
   );
 }
 
-export function CompressDialog({ name, onClose }: { name: string; onClose: () => void }) {
+export function CompressDialog({ names, onClose }: { names: string[]; onClose: () => void }) {
   return (
     <Modal title="Compress PDF" onClose={onClose}>
       <div className="compress">
         <div className="soon">Coming soon</div>
         <p>
-          Compression for <strong>{name}</strong> isn’t available yet. It will reduce file size by re-compressing
-          images and removing unused data.
+          Compression for <strong>{names.join(' and ')}</strong> isn’t available yet. It will reduce file size by
+          re-compressing images and removing unused data.
         </p>
         <fieldset disabled>
           <legend>Quality</legend>

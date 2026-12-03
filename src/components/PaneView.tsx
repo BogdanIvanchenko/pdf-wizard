@@ -15,7 +15,6 @@ interface Props {
   onAddFiles: (files: File[]) => void;
   onAddTextPage: () => void;
   onSave: () => void;
-  onCompress: () => void;
   onClear: () => void;
   onEditPage: (item: PageItem) => void;
   onDeletePage: (id: string) => void;
@@ -69,9 +68,6 @@ export function PaneView(p: Props) {
           </button>
           <button className="btn" onClick={p.onAddTextPage} title="Add a new text page">
             <Icon name="text" /> <span>Text page</span>
-          </button>
-          <button className="btn" onClick={p.onCompress} disabled={!pane.pages.length} title="Compress (coming soon)">
-            <Icon name="compress" /> <span>Compress</span>
           </button>
           <button className="btn ghost" onClick={p.onClear} disabled={!pane.pages.length} title="Remove all pages">
             <Icon name="clear" />

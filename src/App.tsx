@@ -24,7 +24,7 @@ import { Icon } from './components/Icon';
 type Dialog =
   | { kind: 'edit-pdf'; pageId: string }
   | { kind: 'text-page'; pane: PaneId; item: TextPageItem; isNew: boolean }
-  | { kind: 'compress'; pane: PaneId }
+  | { kind: 'compress' }
   | null;
 
 interface Toast {
@@ -207,8 +207,16 @@ export function App() {
             <span>Size</span>
             <input type="range" min={100} max={320} step={10} value={thumbWidth} onChange={(e) => setThumbWidth(+e.target.value)} />
           </label>
+          <button
+            className="btn"
+            onClick={() => setDialog({ kind: 'compress' })}
+            disabled={!panes.some((id) => ws.panes[id].pages.length)}
+            title="Compress (coming soon)"
+          >
+            <Icon name="compress" /> <span>Compress</span>
+          </button>
           <button className={`btn${split ? ' active' : ''}`} onClick={() => setSplit((s) => !s)} aria-pressed={split}>
-            <Icon name="split" /> <span>{split ? 'Single view' : 'Compare two PDFs'}</span>
+            <Icon name="split" /> <span>{split ? 'Single view' : 'Compare PDFs'}</span>
             {hiddenRight ? <span className="badge">{ws.panes.right.pages.length}</span> : null}
           </button>
         </div>
@@ -238,7 +246,6 @@ export function App() {
               onAddFiles={(files) => addFiles(id, files)}
               onAddTextPage={() => newTextPage(id)}
               onSave={() => save(id)}
-              onCompress={() => setDialog({ kind: 'compress', pane: id })}
               onClear={() => update((w) => setPages(w, id, () => []))}
               onEditPage={(item) =>
                 item.kind === 'pdf'
@@ -283,7 +290,9 @@ export function App() {
           }}
         />
       )}
-      {dialog?.kind === 'compress' && <CompressDialog name={ws.panes[dialog.pane].name} onClose={() => setDialog(null)} />}
+      {dialog?.kind === 'compress' && (
+        <CompressDialog names={panes.filter((id) => ws.panes[id].pages.length).map((id) => ws.panes[id].name)} onClose={() => setDialog(null)} />
+      )}
 
       <div className="toasts" role="status" aria-live="polite">
         {toasts.map((t) => (

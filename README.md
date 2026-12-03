@@ -11,9 +11,9 @@ A web app for working with PDF files: reorder, remove, edit and add pages, merge
 | Edit text on a page | Double-click a page, or use the pencil icon. Click existing text to replace it, or use **Add text box** |
 | Add a text-only page | **Text page** button. Long text continues onto extra pages |
 | Merge PDFs | **Add PDF** (or drop several files) to append their pages, then **Save PDF** |
-| Compare two PDFs | **Compare two PDFs** opens a split view. Drag pages between the two sides to move them, or use the arrow icon to copy |
+| Compare two PDFs | **Compare PDFs** opens a split view. Drag pages between the two sides to move them, or use the arrow icon to copy |
 | Undo / redo | Toolbar buttons, Ctrl+Z / Ctrl+Y |
-| Compress | Placeholder ("coming soon"), see [Compression plan](#compression-plan) |
+| Compress | Top-bar button, placeholder ("coming soon"), see [Compression plan](#compression-plan) |
 
 **About text editing:** PDFs don't store editable paragraphs. "Replace text" paints a rectangle in the background colour over the original text and writes the new text on top. The original text is **hidden, not deleted**: it can still be selected or copied from the saved PDF. Don't rely on this to redact sensitive information.
 
