@@ -8,7 +8,8 @@ A web app for working with PDF files: reorder, remove, edit and add pages, merge
 | --- | --- |
 | Reorder pages | Drag and drop thumbnails |
 | Remove pages | Trash icon on a page (hover), or **Remove all** (–) in the top bar, which can be undone from the snack bar |
-| Edit text on a page | Click a page. Click existing text to replace it, or use **Add text box**. Shift+click selects several boxes; drag to move them (hold Shift to keep the move horizontal or vertical) with red alignment guides |
+| Edit text on a page | Click a page. Click existing text to replace it, or use **Add text**. Shift+click selects several boxes; drag to move them (hold Shift to keep the move horizontal or vertical) with red alignment guides. Hover **?** in the editor for help |
+| Name a page | Type a name in the field at the top left of the page editor. It shows under the thumbnail (names stay in the app; they aren't written into the saved PDF) |
 | Add a text-only page | **Text page** button. Long text continues onto extra pages |
 | Merge PDFs | **Add PDF** (or drop several files) to append their pages, then **Save PDF** |
 | Compare two PDFs | **Compare PDFs** opens a split view. Drag pages between the two sides to move them, or use the arrow icon to copy |

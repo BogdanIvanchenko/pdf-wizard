@@ -56,6 +56,8 @@ export interface PdfPageItem {
   docId: string;
   pageIndex: number;
   edits: TextEdit[];
+  /** Name the user gave the page in the editor. Unset means the default "Page N". */
+  name?: string;
 }
 
 export interface TextPageItem {

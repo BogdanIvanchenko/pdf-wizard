@@ -144,7 +144,8 @@ button, input, select, textarea { font: inherit; color: inherit; }
 @media (hover: none) { .page-actions { opacity: 1; } }
 .page-meta { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--muted); min-width: 0; }
 .page-num { font-weight: 600; color: var(--text); }
-.page-src { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.page-src, .page-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.page-name { color: var(--text); }
 .tag { border-radius: 4px; padding: 0 5px; background: var(--surface-2); color: #fff; font-size: 11px; }
 .tag.accent { background: var(--accent); color: #fff; }
 
@@ -160,7 +161,7 @@ button, input, select, textarea { font: inherit; color: inherit; }
 }
 .modal.wide { width: min(920px, 100%); }
 .modal-head { display: flex; align-items: center; justify-content: space-between; padding: 14px 18px; border-bottom: 1px solid var(--line); }
-.modal-head h2, .editor-head h2 { margin: 0; font-size: 16px; }
+.modal-head h2 { margin: 0; font-size: 16px; }
 .modal-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 8px; }
 .form { display: flex; flex-direction: column; gap: 12px; }
 .form textarea, .form input[type='number'], .form select {
@@ -186,18 +187,43 @@ button, input, select, textarea { font: inherit; color: inherit; }
 /* ---------- Page editor ---------- */
 .editor-backdrop { padding: 24px; }
 .editor {
-  background: var(--surface-raised); border: 1px solid var(--line); border-radius: 14px; box-shadow: var(--shadow-lift);
-  width: min(1400px, 100%); height: calc(100vh - 48px); display: flex; flex-direction: column; overflow: hidden;
+  background: var(--surface-raised); border-radius: 20px; box-shadow: var(--shadow-lift);
+  width: min(1000px, 100%); height: calc(100vh - 48px); display: flex; flex-direction: column; gap: 18px;
+  padding: 16px; overflow: hidden;
 }
-.editor-head { display: flex; align-items: center; gap: 12px; padding: 10px 14px; border-bottom: 1px solid var(--line); flex-wrap: wrap; }
-.spacer { flex: 1; }
-.seg { display: inline-flex; background: var(--btn-2); border-radius: 9px; padding: 2px; gap: 2px; }
-.seg button { display: inline-flex; align-items: center; gap: 6px; border: 0; background: transparent; padding: 5px 10px; border-radius: 7px; cursor: pointer; color: #fff; }
-.seg button:hover:not(.on) { background: var(--btn-2-hover); }
-.seg button.on { background: var(--accent); color: #fff; font-weight: 600; }
-.editor-body { flex: 1; display: grid; grid-template-columns: 1fr 300px; min-height: 0; }
-.editor-canvas-wrap { overflow: auto; background: var(--bg); display: flex; justify-content: center; align-items: flex-start; padding: 16px; }
-.stage { position: relative; box-shadow: var(--shadow-lift); background: #fff; flex: none; }
+.editor-head { display: flex; align-items: center; gap: 24px; flex-wrap: wrap; }
+.editor-group { display: flex; align-items: center; gap: 8px; }
+.editor-divider { align-self: stretch; width: 1px; background: rgb(255 255 255 / 10%); }
+.editor-name {
+  flex: 1 1 160px; min-width: 120px; height: 48px; padding: 0 16px; border: 1px solid var(--btn-2); border-radius: 10px;
+  background: transparent; font-size: 16px; line-height: 24px; font-weight: 500; text-overflow: ellipsis;
+}
+.editor-name:hover { border-color: var(--line-strong); }
+.editor-name:focus { outline: none; border-color: var(--accent); }
+/* Large buttons (48px): Edit text / Add text and undo/redo are pills, the rest have 10px corners. */
+.btn.lg { height: 48px; padding: 0 16px; gap: 8px; font-size: 16px; line-height: 24px; border-radius: 10px; }
+.btn.lg.icon-only { width: 48px; padding: 0; }
+.btn.lg.pill { border-radius: 28px; }
+.btn img { display: block; flex: none; }
+
+.help-tip { position: relative; display: flex; }
+.tooltip {
+  position: absolute; top: calc(100% + 8px); right: 0; z-index: 10; width: 340px;
+  padding: 14px 16px; border-radius: 12px; background: #2a2a2a; box-shadow: var(--shadow-lift);
+  font-size: 13px; line-height: 1.45; color: rgb(255 255 255 / 85%);
+  opacity: 0; visibility: hidden; transform: translateY(-4px); transition: opacity 0.12s, transform 0.12s, visibility 0.12s;
+  pointer-events: none;
+}
+.help-tip:hover .tooltip, .help-tip:focus-within .tooltip { opacity: 1; visibility: visible; transform: none; }
+.tooltip h3 { margin: 0 0 8px; font-size: 14px; font-weight: 600; color: #fff; }
+.tooltip p { margin: 0 0 6px; }
+.tooltip p:last-child { margin-bottom: 0; }
+.tooltip strong { color: #fff; font-weight: 500; }
+.tooltip em { font-style: normal; color: #fff; }
+
+.editor-viewport { position: relative; flex: 1; min-height: 0; background: #202020; border-radius: 12px; overflow: hidden; }
+.editor-canvas-wrap { position: absolute; inset: 0; overflow: auto; display: flex; padding: 16px; }
+.stage { position: relative; box-shadow: var(--shadow-lift); background: #fff; flex: none; margin: auto; }
 .stage canvas { display: block; width: 100%; height: 100%; }
 .stage-svg { position: absolute; inset: 0; width: 100%; height: 100%; user-select: none; -webkit-user-select: none; touch-action: none; }
 .mode-add .stage-svg { cursor: crosshair; }
@@ -211,20 +237,23 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .sel-handle { fill: #fff; stroke: var(--accent); stroke-width: 1; vector-effect: non-scaling-stroke; }
 .sel-label { fill: var(--accent); }
 .sel-label-text { fill: #fff; font-family: var(--font); font-weight: 600; }
-.editor-side { border-left: 1px solid var(--line); padding: 16px; overflow: auto; display: flex; flex-direction: column; gap: 20px; }
-.editor-side h3 { margin: 0 0 4px; font-size: 13px; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); }
-.help p { margin: 0 0 10px; }
-.note { background: var(--accent-soft); padding: 8px 10px; border-radius: 8px; font-size: 13px; }
-.edit-list ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
-.edit-list button {
-  width: 100%; text-align: left; border: 0; background: var(--btn-2); color: #fff; border-radius: 6px; padding: 6px 8px;
-  cursor: pointer; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+/* Properties of the selected text float over the top-right of the page area. */
+.editor-props {
+  position: absolute; top: 12px; right: 12px; width: 260px; max-height: calc(100% - 24px); overflow: auto;
+  padding: 16px; border-radius: 12px; background: var(--surface-raised); box-shadow: var(--shadow-lift);
 }
-.edit-list button:hover { background: var(--btn-2-hover); }
-.edit-list button.on { background: var(--accent); }
-@media (max-width: 800px) {
-  .editor-body { grid-template-columns: 1fr; grid-template-rows: 1fr auto; }
-  .editor-side { border-left: 0; border-top: 1px solid var(--line); max-height: 40vh; }
+.editor-props h3 { margin: 0; font-size: 13px; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); }
+.editor-note {
+  position: absolute; left: 50%; bottom: 12px; transform: translateX(-50%); margin: 0; max-width: calc(100% - 24px);
+  background: var(--surface-raised); box-shadow: var(--shadow-lift); padding: 8px 14px; border-radius: 10px; font-size: 13px;
+}
+@media (max-width: 760px) {
+  .editor-backdrop { padding: 8px; }
+  .editor { height: calc(100vh - 16px); gap: 12px; padding: 12px; }
+  .editor-head { gap: 12px; }
+  .editor-name { flex-basis: 100%; }
+  .editor-divider { display: none; }
+  .editor-props { left: 12px; right: 12px; width: auto; top: auto; bottom: 12px; max-height: 50%; }
 }
 
 /* ---------- Toasts ---------- */

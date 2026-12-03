@@ -331,10 +331,10 @@ export function App() {
         <PageEditor
           item={editing.item}
           view={ws.docs[editing.item.docId].pages[editing.item.pageIndex]}
-          title={`${ws.panes[editing.pane].name}, page ${editing.index + 1}`}
+          defaultName={`Page ${editing.index + 1}`}
           onClose={() => setDialog(null)}
-          onSave={(edits) => {
-            update((w) => replacePage(w, { ...(editing.item as PdfPageItem), edits }));
+          onSave={(edits, name) => {
+            update((w) => replacePage(w, { ...(editing.item as PdfPageItem), edits, name }));
             setDialog(null);
           }}
         />

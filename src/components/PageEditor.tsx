@@ -7,6 +7,9 @@ import { findGuides, snapOffset, snapTargets, translate, unionRect, xLines, yLin
 import type { Guide } from '../pdf/guides';
 import { EditShape } from './PagePreview';
 import { Icon } from './Icon';
+import undoIcon from '../assets/editor/arrow-u-up-left.svg';
+import redoIcon from '../assets/editor/arrow-u-up-right.svg';
+import helpIcon from '../assets/editor/question-mark.svg';
 
 /**
  * Text editing on a PDF page. PDFs don't store editable paragraphs, so an
@@ -55,16 +58,23 @@ const isTyping = (t: EventTarget | null) => t instanceof Element && !!t.closest(
 export function PageEditor({
   item,
   view,
-  title,
+  defaultName,
   onSave,
   onClose,
 }: {
   item: PdfPageItem;
   view: PageView;
-  title: string;
-  onSave: (edits: TextEdit[]) => void;
+  /** "Page N", shown when the page has no name of its own. */
+  defaultName: string;
+  onSave: (edits: TextEdit[], name: string | undefined) => void;
   onClose: () => void;
 }) {
+  const [name, setName] = useState(item.name ?? defaultName);
+  /** An empty name or the default one means "no custom name", so the number keeps following the page. */
+  const savedName = (() => {
+    const n = name.trim();
+    return n && n !== defaultName ? n : undefined;
+  })();
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const stageRef = useRef<HTMLDivElement>(null);
   const svgRef = useRef<SVGSVGElement>(null);
@@ -376,41 +386,85 @@ export function PageEditor({
   const sameSize = selEdits.every((e) => e.fontSize === selEdits[0]?.fontSize);
   const sameColor = selEdits.every((e) => e.color === selEdits[0]?.color);
 
+  const dirty = edits !== item.edits || savedName !== item.name;
+
   return (
     <div
       className="modal-backdrop editor-backdrop"
       onMouseDown={(e) => {
         // Clicking the empty space around the editor closes it, like Cancel.
         if (e.target !== e.currentTarget) return;
-        if (edits !== item.edits && !window.confirm('Discard the changes on this page?')) return;
+        if (dirty && !window.confirm('Discard the changes on this page?')) return;
         onClose();
       }}
     >
-      <div className="editor" role="dialog" aria-modal aria-label={`Edit ${title}`}>
+      <div className="editor" role="dialog" aria-modal aria-label={`Edit ${name.trim() || defaultName}`}>
         <header className="editor-head">
-          <h2>{title}</h2>
-          <div className="seg" role="radiogroup" aria-label="Tool">
-            <button className={mode === 'select' ? 'on' : ''} onClick={() => setMode('select')} title="Select and move text, or click existing text to change it">
-              <Icon name="cursor" /> Edit text
+          <input
+            className="editor-name"
+            value={name}
+            placeholder={defaultName}
+            maxLength={120}
+            aria-label="Page name"
+            title="Page name"
+            spellCheck={false}
+            onChange={(e) => setName(e.target.value)}
+            onBlur={() => !name.trim() && setName(defaultName)}
+            onKeyDown={(e) => e.key === 'Enter' && e.currentTarget.blur()}
+          />
+          <div className="editor-group" role="radiogroup" aria-label="Tool">
+            <button
+              role="radio"
+              aria-checked={mode === 'select'}
+              className={`btn lg pill${mode === 'select' ? ' active' : ''}`}
+              onClick={() => setMode('select')}
+              title="Select and move text, or click existing text to change it"
+            >
+              Edit text
             </button>
-            <button className={mode === 'add' ? 'on' : ''} onClick={() => setMode('add')} title="Click on the page to place a new text box">
-              <Icon name="textAdd" /> Add text box
+            <button
+              role="radio"
+              aria-checked={mode === 'add'}
+              className={`btn lg pill${mode === 'add' ? ' active' : ''}`}
+              onClick={() => setMode('add')}
+              title="Click on the page to place a new text box"
+            >
+              Add text
             </button>
           </div>
-          <div className="spacer" />
-          <button className="btn icon-only" onClick={undo} disabled={!hist.past.length} title="Undo (Ctrl+Z)" aria-label="Undo">
-            <Icon name="undo" />
-          </button>
-          <button className="btn icon-only" onClick={redo} disabled={!hist.future.length} title="Redo (Ctrl+Y)" aria-label="Redo">
-            <Icon name="redo" />
-          </button>
-          <button className="btn" onClick={onClose}>Cancel</button>
-          <button className="btn primary" onClick={() => onSave(edits)}>
-            Apply changes
-          </button>
+          <div className="editor-divider" aria-hidden />
+          <div className="editor-group">
+            <button className="btn lg pill icon-only" onClick={undo} disabled={!hist.past.length} title="Undo (Ctrl+Z)" aria-label="Undo">
+              <img src={undoIcon} width={24} height={24} alt="" />
+            </button>
+            <button className="btn lg pill icon-only" onClick={redo} disabled={!hist.future.length} title="Redo (Ctrl+Y)" aria-label="Redo">
+              <img src={redoIcon} width={24} height={24} alt="" />
+            </button>
+          </div>
+          <div className="editor-divider" aria-hidden />
+          <div className="editor-group">
+            <div className="help-tip">
+              <button className="btn lg icon-only" aria-label="How to edit" aria-describedby="editor-help">
+                <img src={helpIcon} width={24} height={24} alt="" />
+              </button>
+              <div className="tooltip" role="tooltip" id="editor-help">
+                <h3>How to edit</h3>
+                <p><strong>Change text:</strong> with <em>Edit text</em> on, click a highlighted piece of text on the page.</p>
+                <p><strong>Add text:</strong> choose <em>Add text</em>, then click where the new text should go.</p>
+                <p><strong>Select:</strong> click a box. Hold Shift and click to select several.</p>
+                <p><strong>Move:</strong> drag a box from anywhere inside it. Hold Shift to move only horizontally or vertically. Red guides show when boxes line up.</p>
+                <p><strong>Remove:</strong> select a box and press Delete.</p>
+                <p><strong>Rename the page:</strong> type a new name in the field on the left.</p>
+              </div>
+            </div>
+            <button className="btn lg" onClick={onClose}>Cancel</button>
+            <button className="btn lg primary" onClick={() => onSave(edits, savedName)}>
+              Apply changes
+            </button>
+          </div>
         </header>
 
-        <div className="editor-body">
+        <div className="editor-viewport">
           <div className={`editor-canvas-wrap mode-${mode}${dragging ? ' is-moving' : ''}`}>
             <div ref={stageRef} className="stage" style={{ width: stageWidth, aspectRatio: `${view.width} / ${view.height}` }}>
               <canvas ref={canvasRef} />
@@ -486,91 +540,67 @@ export function PageEditor({
             </div>
           </div>
 
-          <aside className="editor-side">
-            {single ? (
-              <div className="form">
-                <h3>{single.cover ? 'Replace text' : 'Text box'}</h3>
-                <textarea autoFocus rows={4} value={single.text} onChange={(e) => update([single.id], { text: e.target.value })} />
+          {ready && !runs.length && !selEdits.length && (
+            <p className="editor-note">This page has no selectable text (it may be a scan). You can still add text.</p>
+          )}
+
+          {/* Properties of the selected text, floating over the page area. */}
+          {single ? (
+            <aside className="editor-props form" aria-label="Selected text">
+              <h3>{single.cover ? 'Replace text' : 'Text box'}</h3>
+              <textarea autoFocus rows={4} value={single.text} onChange={(e) => update([single.id], { text: e.target.value })} />
+              <div className="row">
+                <label>
+                  Size
+                  <input type="number" min={4} max={144} step={0.5} value={single.fontSize} onChange={(e) => update([single.id], { fontSize: Math.max(4, +e.target.value || 12) })} />
+                </label>
+                <label>
+                  Colour
+                  <input type="color" value={single.color} onChange={(e) => update([single.id], { color: e.target.value })} />
+                </label>
+              </div>
+              {single.cover && (
                 <div className="row">
-                  <label>
-                    Size
-                    <input type="number" min={4} max={144} step={0.5} value={single.fontSize} onChange={(e) => update([single.id], { fontSize: Math.max(4, +e.target.value || 12) })} />
+                  <label className="check">
+                    <input type="checkbox" checked onChange={() => update([single.id], { cover: undefined })} />
+                    Hide original text
                   </label>
                   <label>
-                    Colour
-                    <input type="color" value={single.color} onChange={(e) => update([single.id], { color: e.target.value })} />
+                    Cover
+                    <input type="color" value={single.cover.color} onChange={(e) => update([single.id], { cover: { ...single.cover!, color: e.target.value } })} />
                   </label>
                 </div>
-                {single.cover && (
-                  <div className="row">
-                    <label className="check">
-                      <input type="checkbox" checked onChange={() => update([single.id], { cover: undefined })} />
-                      Hide original text
-                    </label>
-                    <label>
-                      Cover
-                      <input type="color" value={single.cover.color} onChange={(e) => update([single.id], { cover: { ...single.cover!, color: e.target.value } })} />
-                    </label>
-                  </div>
-                )}
-                <p className="muted">Drag the box to move it. Hold Shift while dragging to move in a straight line.</p>
-                <button className="btn" onClick={removeSelected}>
-                  <Icon name="trash" /> Remove this change
-                </button>
+              )}
+              <button className="btn" onClick={removeSelected}>
+                <Icon name="trash" /> Remove this change
+              </button>
+            </aside>
+          ) : selEdits.length > 1 ? (
+            <aside className="editor-props form" aria-label="Selected text">
+              <h3>{selEdits.length} text boxes selected</h3>
+              <div className="row">
+                <label>
+                  Size
+                  <input
+                    type="number"
+                    min={4}
+                    max={144}
+                    step={0.5}
+                    placeholder="Mixed"
+                    value={sameSize ? selEdits[0].fontSize : ''}
+                    onChange={(e) => +e.target.value && update(selected, { fontSize: Math.max(4, +e.target.value) })}
+                  />
+                </label>
+                <label>
+                  Colour
+                  <input type="color" value={sameColor ? selEdits[0].color : '#000000'} onChange={(e) => update(selected, { color: e.target.value })} />
+                </label>
               </div>
-            ) : selEdits.length > 1 ? (
-              <div className="form">
-                <h3>{selEdits.length} text boxes selected</h3>
-                <div className="row">
-                  <label>
-                    Size
-                    <input
-                      type="number"
-                      min={4}
-                      max={144}
-                      step={0.5}
-                      placeholder="Mixed"
-                      value={sameSize ? selEdits[0].fontSize : ''}
-                      onChange={(e) => +e.target.value && update(selected, { fontSize: Math.max(4, +e.target.value) })}
-                    />
-                  </label>
-                  <label>
-                    Colour
-                    <input type="color" value={sameColor ? selEdits[0].color : '#000000'} onChange={(e) => update(selected, { color: e.target.value })} />
-                  </label>
-                </div>
-                <p className="muted">Drag any selected box to move them together. Shift+click a box to add or remove it.</p>
-                <button className="btn" onClick={removeSelected}>
-                  <Icon name="trash" /> Remove {selEdits.length} changes
-                </button>
-              </div>
-            ) : (
-              <div className="help">
-                <h3>How to edit</h3>
-                <p><strong>Change text:</strong> click a highlighted piece of text on the page.</p>
-                <p><strong>Add text box:</strong> choose the tool, then click where the new text should go.</p>
-                <p><strong>Select:</strong> click a box. Hold Shift and click to select several.</p>
-                <p><strong>Move:</strong> drag a box from anywhere inside it. Hold Shift to move only horizontally or vertically. Red guides show when boxes line up.</p>
-                {ready && !runs.length && (
-                  <p className="note">This page has no selectable text (it may be a scan). You can still add text boxes.</p>
-                )}
-              </div>
-            )}
-            {edits.length > 0 && (
-              <div className="edit-list">
-                <h3>Changes on this page ({edits.length})</h3>
-                <ul>
-                  {edits.map((e) => (
-                    <li key={e.id}>
-                      <button className={selected.includes(e.id) ? 'on' : ''} onClick={(ev) => selectFromList(e.id, ev.shiftKey)}>
-                        {e.text.trim() || '(empty)'}
-                      </button>
-                    </li>
-                  ))}
-                </ul>
-              </div>
-            )}
-          </aside>
+              <button className="btn" onClick={removeSelected}>
+                <Icon name="trash" /> Remove {selEdits.length} changes
+              </button>
+            </aside>
+          ) : null}
         </div>
       </div>
     </div>
