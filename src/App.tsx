@@ -246,11 +246,11 @@ export function App() {
               <span>Size</span>
               <input type="range" min={100} max={320} step={10} value={thumbWidth} onChange={(e) => setThumbWidth(+e.target.value)} />
             </label>
-            <button className="icon-btn" onClick={redo} disabled={!canRedo} title="Redo (Ctrl+Y)">
-              <Icon name="redo" />
-            </button>
             <button className="icon-btn" onClick={undo} disabled={!canUndo} title="Undo (Ctrl+Z)">
               <Icon name="undo" />
+            </button>
+            <button className="icon-btn" onClick={redo} disabled={!canRedo} title="Redo (Ctrl+Y)">
+              <Icon name="redo" />
             </button>
           </div>
         </div>
