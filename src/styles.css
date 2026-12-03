@@ -4,16 +4,16 @@
   --surface: #000000;
   --surface-raised: #141414;
   --surface-2: rgb(255 255 255 / 8%);
-  --btn-2: rgb(255 255 255 / 8%);
-  --btn-2-hover: rgb(255 255 255 / 14%);
+  --btn-2: rgb(255 255 255 / 10%);
+  --btn-2-hover: rgb(255 255 255 / 16%);
   --line: rgb(255 255 255 / 12%);
   --line-strong: rgb(255 255 255 / 22%);
   --text: #ffffff;
   --muted: rgb(255 255 255 / 60%);
-  --accent: #1347a8;
-  --accent-hover: #1a56c7;
+  --accent: #3166ca;
+  --accent-hover: #4174d6;
   --accent-ink: #ffffff;
-  --accent-soft: rgb(19 71 168 / 30%);
+  --accent-soft: rgb(49 102 202 / 30%);
   --focus: #5b8cf0;
   --danger: #ff6b6b;
   --shadow: 0 1px 2px rgb(0 0 0 / 60%), 0 4px 14px rgb(0 0 0 / 50%);
@@ -96,7 +96,7 @@ button, input, select, textarea { font: inherit; color: inherit; }
   flex: 1; overflow: auto; padding: 20px; display: flex; flex-wrap: wrap; align-content: flex-start; gap: 18px;
   min-height: 200px;
 }
-.grid.drop-target { background: rgb(19 71 168 / 15%); }
+.grid.drop-target { background: rgb(49 102 202 / 15%); }
 
 .empty {
   margin: auto; display: flex; flex-direction: column; align-items: center; gap: 6px; text-align: center;
