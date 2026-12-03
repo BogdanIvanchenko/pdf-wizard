@@ -31,6 +31,8 @@ interface Toast {
   id: string;
   text: string;
   error?: boolean;
+  /** Snack bar button, e.g. Undo. */
+  action?: { label: string; run: () => void };
 }
 
 /** Page items take priority over the pane background, so dropping onto a card positions correctly. */
@@ -62,12 +64,19 @@ export function App() {
   const [dialog, setDialog] = useState<Dialog>(null);
   const [busy, setBusy] = useState<Record<PaneId, string | null>>({ left: null, right: null });
   const [toasts, setToasts] = useState<Toast[]>([]);
+  // The document the top-bar actions apply to. In split view it's the side the user last clicked.
+  const [activePane, setActivePane] = useState<PaneId>('left');
+  const fileInput = useRef<HTMLInputElement>(null);
 
-  const toast = useCallback((text: string, error = false) => {
-    const t = { id: uid(), text, error };
-    setToasts((l) => [...l, t]);
-    setTimeout(() => setToasts((l) => l.filter((x) => x.id !== t.id)), error ? 7000 : 4000);
-  }, []);
+  const dismissToast = useCallback((id: string) => setToasts((l) => l.filter((x) => x.id !== id)), []);
+  const toast = useCallback(
+    (text: string, opts: { error?: boolean; action?: Toast['action'] } = {}) => {
+      const t: Toast = { id: uid(), text, ...opts };
+      setToasts((l) => [...l, t]);
+      setTimeout(() => dismissToast(t.id), opts.error ? 7000 : opts.action ? 6000 : 4000);
+    },
+    [dismissToast],
+  );
 
   const sensors = useSensors(
     useSensor(PointerSensor, { activationConstraint: { distance: 6 } }),
@@ -103,7 +112,7 @@ export function App() {
           return isDefaultName ? { ...next, panes: { ...next.panes, [pane]: { ...next.panes[pane], name: doc.name } } } : next;
         });
       } catch (err) {
-        toast(err instanceof PdfLoadError ? err.message : `Couldn't open ${file.name}.`, true);
+        toast(err instanceof PdfLoadError ? err.message : `Couldn't open ${file.name}.`, { error: true });
       }
     }
     setBusy((b) => ({ ...b, [pane]: null }));
@@ -120,7 +129,7 @@ export function App() {
       toast(`Saved “${p.name}.pdf” (${formatSize(bytes.length)})`);
     } catch (err) {
       console.error(err);
-      toast(err instanceof ExportError ? err.message : 'Something went wrong while building the PDF.', true);
+      toast(err instanceof ExportError ? err.message : 'Something went wrong while building the PDF.', { error: true });
     } finally {
       setBusy((b) => ({ ...b, [pane]: null }));
     }
@@ -136,6 +145,16 @@ export function App() {
       const copy: PageItem = { ...found.item, id: uid() };
       return setPages(w, target, (pages) => [...pages, copy]);
     });
+
+  /** Removes every page of a document; the snack bar's Undo puts exactly those pages back. */
+  const clearPane = (pane: PaneId) => {
+    const removed = ws.panes[pane].pages;
+    if (!removed.length) return;
+    update((w) => setPages(w, pane, () => []));
+    toast(`Removed ${removed.length} ${removed.length === 1 ? 'page' : 'pages'}`, {
+      action: { label: 'Undo', run: () => update((w) => setPages(w, pane, (pages) => [...removed, ...pages])) },
+    });
+  };
 
   const deletePage = (pageId: string) =>
     update((w) => {
@@ -195,39 +214,71 @@ export function App() {
   const editing = dialog?.kind === 'edit-pdf' ? findPage(ws, dialog.pageId) : null;
   const panes: PaneId[] = split ? ['left', 'right'] : ['left'];
   const hiddenRight = !split && ws.panes.right.pages.length;
+  // Top-bar document actions work on the active side (always the left one in single view).
+  const target: PaneId = split ? activePane : 'left';
+  const targetPane = ws.panes[target];
+  const onTarget = split ? ` (${targetPane.name})` : '';
 
   return (
     <div className="app">
       <header className="topbar">
-        <div className="brand">
-          <span className="logo" aria-hidden>
-            <Icon name="file" size={20} />
-          </span>
-          PDF Wizard
+        <div className="top-left">
+          <div className="brand">
+            <span className="logo" aria-hidden>
+              <Icon name="file" size={20} />
+            </span>
+            PDF Wizard
+          </div>
+          <div className="top-tools">
+            <button className={`btn${split ? ' active' : ''}`} onClick={() => setSplit((s) => !s)} aria-pressed={split}>
+              <Icon name="split" /> <span>{split ? 'Single view' : 'Compare PDFs'}</span>
+              {hiddenRight ? <span className="badge">{ws.panes.right.pages.length}</span> : null}
+            </button>
+            <button
+              className="btn"
+              onClick={() => setDialog({ kind: 'compress' })}
+              disabled={!panes.some((id) => ws.panes[id].pages.length)}
+              title="Compress (coming soon)"
+            >
+              <Icon name="compress" /> <span>Compress</span>
+            </button>
+            <label className="zoom" title="Thumbnail size">
+              <span>Size</span>
+              <input type="range" min={100} max={320} step={10} value={thumbWidth} onChange={(e) => setThumbWidth(+e.target.value)} />
+            </label>
+            <button className="icon-btn" onClick={redo} disabled={!canRedo} title="Redo (Ctrl+Y)">
+              <Icon name="redo" />
+            </button>
+            <button className="icon-btn" onClick={undo} disabled={!canUndo} title="Undo (Ctrl+Z)">
+              <Icon name="undo" />
+            </button>
+          </div>
         </div>
-        <div className="top-tools">
-          <button className="icon-btn" onClick={undo} disabled={!canUndo} title="Undo (Ctrl+Z)">
-            <Icon name="undo" />
+        <div className="top-tools doc-tools">
+          <button className="btn" onClick={() => fileInput.current?.click()} title={`Add PDF files (merge)${onTarget}`}>
+            <Icon name="plus" /> <span>Add PDF</span>
           </button>
-          <button className="icon-btn" onClick={redo} disabled={!canRedo} title="Redo (Ctrl+Y)">
-            <Icon name="redo" />
+          <button className="btn" onClick={() => newTextPage(target)} title={`Add a new text page${onTarget}`}>
+            <Icon name="text" /> <span>Text page</span>
           </button>
-          <label className="zoom" title="Thumbnail size">
-            <span>Size</span>
-            <input type="range" min={100} max={320} step={10} value={thumbWidth} onChange={(e) => setThumbWidth(+e.target.value)} />
-          </label>
-          <button
-            className="btn"
-            onClick={() => setDialog({ kind: 'compress' })}
-            disabled={!panes.some((id) => ws.panes[id].pages.length)}
-            title="Compress (coming soon)"
-          >
-            <Icon name="compress" /> <span>Compress</span>
+          <button className="btn icon-only" onClick={() => clearPane(target)} disabled={!targetPane.pages.length} title={`Remove all pages${onTarget}`}>
+            <Icon name="clear" />
           </button>
-          <button className={`btn${split ? ' active' : ''}`} onClick={() => setSplit((s) => !s)} aria-pressed={split}>
-            <Icon name="split" /> <span>{split ? 'Single view' : 'Compare PDFs'}</span>
-            {hiddenRight ? <span className="badge">{ws.panes.right.pages.length}</span> : null}
+          <button className="btn primary" onClick={() => save(target)} disabled={!targetPane.pages.length || !!busy[target]} title={`Save PDF${onTarget}`}>
+            <Icon name="download" /> <span>Save PDF</span>
           </button>
+          <input
+            ref={fileInput}
+            type="file"
+            accept="application/pdf,.pdf"
+            multiple
+            hidden
+            onChange={(e) => {
+              const files = Array.from(e.target.files ?? []).filter((f) => f.type === 'application/pdf' || /\.pdf$/i.test(f.name));
+              if (files.length) addFiles(target, files);
+              e.target.value = '';
+            }}
+          />
         </div>
       </header>
 
@@ -251,12 +302,14 @@ export function App() {
               docs={ws.docs}
               thumbWidth={split ? Math.min(thumbWidth, 240) : thumbWidth}
               split={split}
+              active={split && activePane === id}
+              onActivate={() => setActivePane(id)}
               busy={busy[id]}
               onRename={(name) => update((w) => ({ ...w, panes: { ...w.panes, [id]: { ...w.panes[id], name } } }))}
-              onAddFiles={(files) => addFiles(id, files)}
-              onAddTextPage={() => newTextPage(id)}
-              onSave={() => save(id)}
-              onClear={() => update((w) => setPages(w, id, () => []))}
+              onAddFiles={(files) => {
+                setActivePane(id);
+                addFiles(id, files);
+              }}
               onEditPage={(item) => openPage(id, item)}
               onDeletePage={deletePage}
               onCopyAcross={copyAcross}
@@ -302,8 +355,19 @@ export function App() {
 
       <div className="toasts" role="status" aria-live="polite">
         {toasts.map((t) => (
-          <div key={t.id} className={`toast${t.error ? ' error' : ''}`}>
-            {t.text}
+          <div key={t.id} className={`toast${t.error ? ' error' : ''}${t.action ? ' snack' : ''}`}>
+            <span>{t.text}</span>
+            {t.action && (
+              <button
+                className="snack-action"
+                onClick={() => {
+                  t.action!.run();
+                  dismissToast(t.id);
+                }}
+              >
+                {t.action.label}
+              </button>
+            )}
           </div>
         ))}
       </div>

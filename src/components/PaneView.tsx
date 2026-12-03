@@ -10,12 +10,12 @@ interface Props {
   docs: Record<string, SourceDoc>;
   thumbWidth: number;
   split: boolean;
+  /** In split view: this side is the one the top-bar actions apply to. */
+  active: boolean;
+  onActivate: () => void;
   busy: string | null;
   onRename: (name: string) => void;
   onAddFiles: (files: File[]) => void;
-  onAddTextPage: () => void;
-  onSave: () => void;
-  onClear: () => void;
   onEditPage: (item: PageItem) => void;
   onDeletePage: (id: string) => void;
   onCopyAcross: (id: string) => void;
@@ -37,7 +37,9 @@ export function PaneView(p: Props) {
 
   return (
     <section
-      className={`pane${fileOver ? ' file-over' : ''}`}
+      className={`pane${fileOver ? ' file-over' : ''}${p.active ? ' is-active' : ''}`}
+      onPointerDownCapture={p.onActivate}
+      onFocusCapture={p.onActivate}
       onDragOver={(e) => {
         if (e.dataTransfer.types.includes('Files')) {
           e.preventDefault();
@@ -62,20 +64,11 @@ export function PaneView(p: Props) {
           spellCheck={false}
         />
         <span className="pane-count">{pane.pages.length} {pane.pages.length === 1 ? 'page' : 'pages'}</span>
-        <div className="pane-tools">
-          <button className="btn" onClick={pickFiles} title="Add PDF files (merge)">
-            <Icon name="plus" /> <span>Add PDF</span>
-          </button>
-          <button className="btn" onClick={p.onAddTextPage} title="Add a new text page">
-            <Icon name="text" /> <span>Text page</span>
-          </button>
-          <button className="btn ghost" onClick={p.onClear} disabled={!pane.pages.length} title="Remove all pages">
-            <Icon name="clear" />
-          </button>
-          <button className="btn primary" onClick={p.onSave} disabled={!pane.pages.length || !!p.busy}>
-            <Icon name="download" /> <span>Save PDF</span>
-          </button>
-        </div>
+        {p.active && (
+          <span className="pane-active-tag" title="Add PDF, Text page, Remove all and Save PDF in the top bar apply to this document">
+            Active
+          </span>
+        )}
         <input ref={input} type="file" accept="application/pdf,.pdf" multiple hidden onChange={(e) => { onFiles(e.target.files); e.target.value = ''; }} />
       </header>
 

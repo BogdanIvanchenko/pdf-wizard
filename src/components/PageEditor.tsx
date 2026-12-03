@@ -377,7 +377,15 @@ export function PageEditor({
   const sameColor = selEdits.every((e) => e.color === selEdits[0]?.color);
 
   return (
-    <div className="modal-backdrop editor-backdrop">
+    <div
+      className="modal-backdrop editor-backdrop"
+      onMouseDown={(e) => {
+        // Clicking the empty space around the editor closes it, like Cancel.
+        if (e.target !== e.currentTarget) return;
+        if (edits !== item.edits && !window.confirm('Discard the changes on this page?')) return;
+        onClose();
+      }}
+    >
       <div className="editor" role="dialog" aria-modal aria-label={`Edit ${title}`}>
         <header className="editor-head">
           <h2>{title}</h2>
