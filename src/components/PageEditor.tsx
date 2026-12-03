@@ -71,6 +71,12 @@ export function PageEditor({
   const scaleRef = useRef(1);
   const [runs, setRuns] = useState<TextRun[]>([]);
   const [edits, setEdits] = useState<TextEdit[]>(item.edits);
+  // Undo history of this editing session. Consecutive changes with the same key
+  // (typing in one box, dragging a colour picker) collapse into one step.
+  const [hist, setHist] = useState<{ past: TextEdit[][]; future: TextEdit[][] }>({ past: [], future: [] });
+  const editsRef = useRef(edits);
+  editsRef.current = edits;
+  const lastKey = useRef<string | null>(null);
   const [selected, setSelected] = useState<string[]>([]);
   const [mode, setMode] = useState<Mode>('select');
   const [ready, setReady] = useState(false);
@@ -198,11 +204,46 @@ export function PageEditor({
     return [pt.x, pt.y];
   };
 
+  /** Records an undo step (unless it continues the previous change with the same key) and applies `next`. */
+  const commit = (fn: (list: TextEdit[]) => TextEdit[], key: string | null = null) => {
+    const prev = editsRef.current;
+    const next = fn(prev);
+    if (next === prev) return;
+    const merge = key !== null && key === lastKey.current;
+    lastKey.current = key;
+    setHist((h) => ({ past: merge ? h.past : [...h.past, prev].slice(-100), future: [] }));
+    editsRef.current = next;
+    setEdits(next);
+  };
+
+  const keepExisting = (list: TextEdit[]) => setSelected((s) => s.filter((id) => list.some((e) => e.id === id)));
+
+  const undo = () => {
+    if (!hist.past.length) return;
+    const prev = hist.past[hist.past.length - 1];
+    setHist({ past: hist.past.slice(0, -1), future: [editsRef.current, ...hist.future] });
+    lastKey.current = null;
+    setEdits(prev);
+    keepExisting(prev);
+  };
+
+  const redo = () => {
+    if (!hist.future.length) return;
+    const next = hist.future[0];
+    setHist({ past: [...hist.past, editsRef.current], future: hist.future.slice(1) });
+    lastKey.current = null;
+    setEdits(next);
+    keepExisting(next);
+  };
+
   const update = (ids: string[], patch: Partial<TextEdit>) =>
-    setEdits((list) => list.map((e) => (ids.includes(e.id) ? { ...e, ...patch } : e)));
+    commit(
+      (list) => list.map((e) => (ids.includes(e.id) ? { ...e, ...patch } : e)),
+      `${Object.keys(patch).join(',')}:${ids.join(',')}`,
+    );
 
   const removeSelected = () => {
-    setEdits((l) => l.filter((x) => !selected.includes(x.id)));
+    commit((l) => l.filter((x) => !selected.includes(x.id)));
     setSelected([]);
   };
 
@@ -225,7 +266,7 @@ export function PageEditor({
       rotate: run.rotate,
       cover: { x: run.box.x - pad, y: run.box.y - pad, w: run.box.w + pad * 2, h: run.box.h + pad * 2, color: bg },
     };
-    setEdits((l) => [...l, edit]);
+    commit((l) => [...l, edit]);
     setSelected((s) => (shift ? [...s, edit.id] : [edit.id]));
   };
 
@@ -243,7 +284,7 @@ export function PageEditor({
     const fontSize = 12;
     const [ux, uy] = userPoint(view, vx, vy + fontSize * 0.95);
     const edit: TextEdit = { id: uid(), x: ux, y: uy, fontSize, text: 'New text', color: '#000000', rotate: rotation };
-    setEdits((l) => [...l, edit]);
+    commit((l) => [...l, edit]);
     setSelected([edit.id]);
     setMode('select');
   };
@@ -301,26 +342,33 @@ export function PageEditor({
     const g = gesture.current;
     gesture.current = null;
     setDragging(false);
-    if (!g || g.moved) return;
+    if (!g) return;
+    if (g.moved) {
+      // The whole drag is one undo step.
+      lastKey.current = null;
+      setHist((h) => ({ past: [...h.past, g.origEdits].slice(-100), future: [] }));
+      return;
+    }
     if (g.onClick === 'remove') setSelected(g.ids.filter((x) => x !== g.id));
     if (g.onClick === 'only') setSelected([g.id]);
   };
 
-  // Delete removes the selection, Escape clears it (but never while typing in a field).
+  // Ctrl+Z / Ctrl+Y undo and redo, Delete removes the selection, Escape clears it.
+  // Never while typing in a field, where the browser's own text undo applies.
+  const onKey = useRef<(e: KeyboardEvent) => void>(() => {});
+  onKey.current = (e) => {
+    if (isTyping(e.target)) return;
+    const key = e.key.toLowerCase();
+    if ((e.ctrlKey || e.metaKey) && key === 'z' && !e.shiftKey) (e.preventDefault(), undo());
+    else if ((e.ctrlKey || e.metaKey) && (key === 'y' || (key === 'z' && e.shiftKey))) (e.preventDefault(), redo());
+    else if ((e.key === 'Delete' || e.key === 'Backspace') && selected.length) (e.preventDefault(), removeSelected());
+    else if (e.key === 'Escape') setSelected([]);
+  };
   useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (isTyping(e.target)) return;
-      if ((e.key === 'Delete' || e.key === 'Backspace') && selected.length) {
-        e.preventDefault();
-        setEdits((l) => l.filter((x) => !selected.includes(x.id)));
-        setSelected([]);
-      } else if (e.key === 'Escape') {
-        setSelected([]);
-      }
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [selected]);
+    const handler = (e: KeyboardEvent) => onKey.current(e);
+    window.addEventListener('keydown', handler);
+    return () => window.removeEventListener('keydown', handler);
+  }, []);
 
   /* ---------- Render ---------- */
 
@@ -342,6 +390,12 @@ export function PageEditor({
             </button>
           </div>
           <div className="spacer" />
+          <button className="btn icon-only" onClick={undo} disabled={!hist.past.length} title="Undo (Ctrl+Z)" aria-label="Undo">
+            <Icon name="undo" />
+          </button>
+          <button className="btn icon-only" onClick={redo} disabled={!hist.future.length} title="Redo (Ctrl+Y)" aria-label="Redo">
+            <Icon name="redo" />
+          </button>
           <button className="btn" onClick={onClose}>Cancel</button>
           <button className="btn primary" onClick={() => onSave(edits)}>
             Apply changes

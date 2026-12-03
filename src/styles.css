@@ -55,6 +55,7 @@ button, input, select, textarea { font: inherit; color: inherit; }
 }
 .btn:hover:not(:disabled) { background: var(--btn-2-hover); }
 .btn:disabled { opacity: 0.4; cursor: default; }
+.btn.icon-only { width: 34px; padding: 0; justify-content: center; }
 .btn.primary { background: var(--accent); color: var(--accent-ink); }
 .btn.primary:hover:not(:disabled) { background: var(--accent-hover); }
 .btn.active { background: var(--accent); color: #fff; }
