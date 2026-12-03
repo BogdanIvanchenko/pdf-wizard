@@ -192,12 +192,18 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .editor-canvas-wrap { overflow: auto; background: var(--bg); display: flex; justify-content: center; align-items: flex-start; padding: 16px; }
 .stage { position: relative; box-shadow: var(--shadow-lift); background: #fff; flex: none; }
 .stage canvas { display: block; width: 100%; height: 100%; }
-.stage-svg { position: absolute; inset: 0; width: 100%; height: 100%; }
+.stage-svg { position: absolute; inset: 0; width: 100%; height: 100%; user-select: none; -webkit-user-select: none; touch-action: none; }
 .mode-add .stage-svg { cursor: crosshair; }
 .run { fill: transparent; cursor: text; }
 .run:hover { fill: rgb(47 111 221 / 16%); stroke: rgb(47 111 221 / 70%); stroke-width: 0.5; }
-.edit-text { cursor: move; }
-.sel-box { fill: none; stroke: var(--focus); stroke-width: 1; stroke-dasharray: 3 2; pointer-events: none; vector-effect: non-scaling-stroke; }
+.edit-hit { fill: transparent; cursor: move; }
+.mode-add .edit-hit { cursor: move; }
+.is-moving, .is-moving * { cursor: move !important; }
+.sel-box { fill: none; stroke: var(--accent); stroke-width: 1.5; vector-effect: non-scaling-stroke; }
+.sel-outline { fill: none; stroke: var(--accent); stroke-width: 1; vector-effect: non-scaling-stroke; }
+.sel-handle { fill: #fff; stroke: var(--accent); stroke-width: 1; vector-effect: non-scaling-stroke; }
+.sel-label { fill: var(--accent); }
+.sel-label-text { fill: #fff; font-family: system-ui, -apple-system, 'Segoe UI', sans-serif; font-weight: 600; }
 .editor-side { border-left: 1px solid var(--line); padding: 16px; overflow: auto; display: flex; flex-direction: column; gap: 20px; }
 .editor-side h3 { margin: 0 0 4px; font-size: 13px; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); }
 .help p { margin: 0 0 10px; }

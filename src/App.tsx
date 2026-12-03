@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   DndContext,
   DragOverlay,
@@ -149,6 +149,14 @@ export function App() {
 
   /* ---------- Drag & drop ---------- */
 
+  // A drop can land on the dragged card itself and fire a click; that click must not open the page.
+  const dragEndedAt = useRef(0);
+  const openPage = (pane: PaneId, item: PageItem) => {
+    if (Date.now() - dragEndedAt.current < 300) return;
+    if (item.kind === 'pdf') setDialog({ kind: 'edit-pdf', pageId: item.id });
+    else setDialog({ kind: 'text-page', pane, item, isNew: false });
+  };
+
   const onDragStart = (e: DragStartEvent) => {
     setActiveId(String(e.active.id));
     beginGesture();
@@ -171,6 +179,7 @@ export function App() {
 
   const onDragEnd = ({ active, over }: DragEndEvent) => {
     setActiveId(null);
+    dragEndedAt.current = Date.now();
     if (over) {
       update((w) => {
         const from = findPage(w, String(active.id));
@@ -230,6 +239,7 @@ export function App() {
         onDragEnd={onDragEnd}
         onDragCancel={() => {
           setActiveId(null);
+          dragEndedAt.current = Date.now();
           endGesture(true);
         }}
       >
@@ -247,11 +257,7 @@ export function App() {
               onAddTextPage={() => newTextPage(id)}
               onSave={() => save(id)}
               onClear={() => update((w) => setPages(w, id, () => []))}
-              onEditPage={(item) =>
-                item.kind === 'pdf'
-                  ? setDialog({ kind: 'edit-pdf', pageId: item.id })
-                  : setDialog({ kind: 'text-page', pane: id, item, isNew: false })
-              }
+              onEditPage={(item) => openPage(id, item)}
               onDeletePage={deletePage}
               onCopyAcross={copyAcross}
             />

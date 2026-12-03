@@ -28,11 +28,11 @@ export function PageCard(props: Props) {
       style={{ transform: CSS.Transform.toString(transform), transition, width }}
       {...attributes}
       {...listeners}
-      onDoubleClick={onEdit}
+      onClick={onEdit}
       aria-label={`Page ${number}`}
     >
       <PagePreview item={item} docs={docs} width={width} />
-      <div className="page-actions" onPointerDown={(e) => e.stopPropagation()}>
+      <div className="page-actions" onPointerDown={(e) => e.stopPropagation()} onClick={(e) => e.stopPropagation()}>
         <button className="icon-btn" title={item.kind === 'text' ? 'Edit text page' : 'Edit text on page'} onClick={onEdit}>
           <Icon name="edit" />
         </button>

@@ -20,6 +20,20 @@ export function invertMatrix(m: Matrix): Matrix {
   return [d / det, -b / det, -c / det, a / det, (c * f - d * e) / det, (b * e - a * f) / det];
 }
 
+/** Axis-aligned box in view space (screen orientation, points) of a user-space rectangle. */
+export function rectToView(m: Matrix, r: Rect): Rect {
+  const a = applyMatrix(m, r.x, r.y);
+  const b = applyMatrix(m, r.x + r.w, r.y + r.h);
+  return { x: Math.min(a[0], b[0]), y: Math.min(a[1], b[1]), w: Math.abs(b[0] - a[0]), h: Math.abs(b[1] - a[1]) };
+}
+
+/** Converts a movement in view space into the same movement in user space. */
+export function viewDeltaToUser(m: Matrix, dx: number, dy: number): [number, number] {
+  const [a, b, c, d] = m;
+  const det = a * d - b * c;
+  return [(d * dx - c * dy) / det, (-b * dx + a * dy) / det];
+}
+
 /** Unit vectors for a text direction: along the line, and "next line" (downwards). */
 export function textAxes(rotateDeg: number) {
   const r = (rotateDeg * Math.PI) / 180;

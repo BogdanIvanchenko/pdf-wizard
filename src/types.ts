@@ -42,6 +42,8 @@ export interface TextEdit {
   fontSize: number;
   text: string;
   color: string;
+  /** Key of the original text run this edit replaces (editor only, so a run is never edited twice). */
+  source?: string;
   /** Text direction in degrees, counter-clockwise in user space (0, 90, 180, 270). */
   rotate: number;
   /** Opaque rectangle painted under the new text to hide original content. */

@@ -1,8 +1,10 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { PdfPageItem, PageView, Rect, TextEdit } from '../types';
 import { uid } from '../types';
 import { getPage, renderToCanvas } from '../pdf/pdfjs';
-import { applyMatrix, pageRotation, textBox } from '../pdf/geometry';
+import { applyMatrix, pageRotation, rectToView, textBox, viewDeltaToUser } from '../pdf/geometry';
+import { findGuides, snapOffset, snapTargets, translate, unionRect, xLines, yLines } from '../pdf/guides';
+import type { Guide } from '../pdf/guides';
 import { EditShape } from './PagePreview';
 import { Icon } from './Icon';
 
@@ -10,6 +12,12 @@ import { Icon } from './Icon';
  * Text editing on a PDF page. PDFs don't store editable paragraphs, so an
  * "edit" hides the original text under a rectangle filled with the background
  * colour and writes the new text on top. New text boxes can be placed anywhere.
+ *
+ * Interaction works like Figma: click selects, Shift+click adds/removes from the
+ * selection, drag anywhere on a box moves the whole selection with smart-guide
+ * snapping, and holding Shift while dragging locks the move to one axis.
+ * Selection, guides and hit areas are drawn in view space (screen orientation);
+ * the text itself is drawn in PDF user space.
  */
 
 interface TextRun {
@@ -17,7 +25,6 @@ interface TextRun {
   str: string;
   x: number;
   y: number;
-  width: number;
   fontSize: number;
   rotate: number;
   box: Rect;
@@ -25,9 +32,25 @@ interface TextRun {
 
 type Mode = 'select' | 'add';
 
+interface Gesture {
+  id: string;
+  start: [number, number];
+  origEdits: TextEdit[];
+  ids: string[];
+  moved: boolean;
+  /** What a plain click (no drag) does on pointer-up. */
+  onClick: 'remove' | 'only' | null;
+}
+
+const DRAG_THRESHOLD_PX = 3;
+const SNAP_PX = 6;
+const GUIDE_COLOR = '#f24822';
+
 function toHex(r: number, g: number, b: number) {
   return '#' + [r, g, b].map((v) => v.toString(16).padStart(2, '0')).join('');
 }
+
+const isTyping = (t: EventTarget | null) => t instanceof Element && !!t.closest('input, textarea, select, [contenteditable]');
 
 export function PageEditor({
   item,
@@ -44,18 +67,21 @@ export function PageEditor({
 }) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const stageRef = useRef<HTMLDivElement>(null);
-  const groupRef = useRef<SVGGElement>(null);
+  const svgRef = useRef<SVGSVGElement>(null);
   const scaleRef = useRef(1);
   const [runs, setRuns] = useState<TextRun[]>([]);
   const [edits, setEdits] = useState<TextEdit[]>(item.edits);
-  const [selected, setSelected] = useState<string | null>(null);
+  const [selected, setSelected] = useState<string[]>([]);
   const [mode, setMode] = useState<Mode>('select');
   const [ready, setReady] = useState(false);
   const [stageWidth, setStageWidth] = useState(0);
-  const drag = useRef<{ id: string; start: [number, number]; orig: TextEdit } | null>(null);
-  // Pointer capture during a drag retargets the following click to the <svg>; ignore that click.
+  const [dragging, setDragging] = useState(false);
+  const gesture = useRef<Gesture | null>(null);
+  // Pointer capture retargets the click after a drag to the <svg>; that click must not clear the selection.
   const suppressClick = useRef(false);
   const rotation = pageRotation(view);
+  /** Page points per CSS pixel, to keep handles and labels a constant on-screen size. */
+  const k = stageWidth ? view.width / stageWidth : 1;
 
   // Fit page into the available width (and height for landscape-ish pages).
   useLayoutEffect(() => {
@@ -89,7 +115,7 @@ export function PageEditor({
       setReady(true);
       const content = await page.getTextContent();
       const found: TextRun[] = [];
-      content.items.forEach((it, i) => {
+      content.items.forEach((it) => {
         if (!('str' in it) || !it.str.trim()) return;
         const [a, b, c, d, e, f] = it.transform as number[];
         const angle = (Math.atan2(b, a) * 180) / Math.PI;
@@ -97,7 +123,7 @@ export function PageEditor({
         if (Math.abs(angle - rot) > 1) return; // skip slanted text
         const fontSize = Math.hypot(c, d) || it.height;
         const r = (rot + 360) % 360;
-        found.push({ key: `r${i}`, str: it.str, x: e, y: f, width: it.width, fontSize, rotate: r, box: textBox(e, f, it.width, fontSize, r) });
+        found.push({ key: `${e.toFixed(2)},${f.toFixed(2)}`, str: it.str, x: e, y: f, fontSize, rotate: r, box: textBox(e, f, it.width, fontSize, r) });
       });
       if (alive) setRuns(found);
     })();
@@ -106,6 +132,29 @@ export function PageEditor({
       abort.abort();
     };
   }, [item.docId, item.pageIndex, stageWidth]);
+
+  /* ---------- Geometry in view space ---------- */
+
+  const boxOf = (e: TextEdit): Rect =>
+    rectToView(view.transform, textBox(e.x, e.y, measure(e), e.fontSize, e.rotate, e.text.split('\n').length));
+  const runBoxes = useMemo(() => runs.map((r) => ({ key: r.key, box: rectToView(view.transform, r.box) })), [runs, view.transform]);
+  const page = { width: view.width, height: view.height };
+
+  /** Everything a selection can align to: other boxes and the original text (except the text it replaces). */
+  const alignTargets = (list: TextEdit[], ids: string[]): Rect[] => {
+    const sources = new Set(list.filter((e) => ids.includes(e.id)).map((e) => e.source));
+    return [
+      ...list.filter((e) => !ids.includes(e.id)).map(boxOf),
+      ...runBoxes.filter((r) => !sources.has(r.key)).map((r) => r.box),
+    ];
+  };
+
+  const selEdits = edits.filter((e) => selected.includes(e.id));
+  const selBoxes = selEdits.map(boxOf);
+  const selUnion = selBoxes.length ? unionRect(selBoxes) : null;
+  const guides: Guide[] = selUnion ? findGuides(selUnion, alignTargets(edits, selected), page, 0.25) : [];
+
+  /* ---------- Colour sampling ---------- */
 
   /** Read rendered pixels to guess background and text colour of a text run. */
   const sampleColors = (box: Rect): { bg: string; fg: string } => {
@@ -124,10 +173,10 @@ export function PageEditor({
     // Background = average of the most common (quantised) colour; text = pixel furthest from it.
     const buckets = new Map<number, [number, number, number, number]>();
     for (let i = 0; i < data.length; i += 4) {
-      const k = ((data[i] >> 3) << 10) | ((data[i + 1] >> 3) << 5) | (data[i + 2] >> 3);
-      const b = buckets.get(k) ?? [0, 0, 0, 0];
+      const key = ((data[i] >> 3) << 10) | ((data[i + 1] >> 3) << 5) | (data[i + 2] >> 3);
+      const b = buckets.get(key) ?? [0, 0, 0, 0];
       b[0]++, (b[1] += data[i]), (b[2] += data[i + 1]), (b[3] += data[i + 2]);
-      buckets.set(k, b);
+      buckets.set(key, b);
     }
     let top: [number, number, number, number] = [1, 255, 255, 255];
     buckets.forEach((b) => b[0] > top[0] && (top = b));
@@ -141,22 +190,33 @@ export function PageEditor({
     return { bg: toHex(bg[0], bg[1], bg[2]), fg: toHex(fg[0], fg[1], fg[2]) };
   };
 
-  /** Client (mouse) position → PDF user space. */
-  const toUser = (clientX: number, clientY: number): [number, number] => {
-    const g = groupRef.current!;
-    const pt = new DOMPoint(clientX, clientY).matrixTransform(g.getScreenCTM()!.inverse());
+  /* ---------- Actions ---------- */
+
+  /** Client (mouse) position → view space (page points, screen orientation). */
+  const toView = (clientX: number, clientY: number): [number, number] => {
+    const pt = new DOMPoint(clientX, clientY).matrixTransform(svgRef.current!.getScreenCTM()!.inverse());
     return [pt.x, pt.y];
   };
 
-  const update = (id: string, patch: Partial<TextEdit>) => setEdits((list) => list.map((e) => (e.id === id ? { ...e, ...patch } : e)));
+  const update = (ids: string[], patch: Partial<TextEdit>) =>
+    setEdits((list) => list.map((e) => (ids.includes(e.id) ? { ...e, ...patch } : e)));
 
-  const editRun = (run: TextRun) => {
-    const existing = edits.find((e) => e.cover && e.x === run.x && e.y === run.y);
-    if (existing) return setSelected(existing.id);
+  const removeSelected = () => {
+    setEdits((l) => l.filter((x) => !selected.includes(x.id)));
+    setSelected([]);
+  };
+
+  const selectFromList = (id: string, shift: boolean) =>
+    setSelected((s) => (shift ? (s.includes(id) ? s.filter((x) => x !== id) : [...s, id]) : [id]));
+
+  const editRun = (run: TextRun, shift: boolean) => {
+    const existing = edits.find((e) => e.source === run.key);
+    if (existing) return selectFromList(existing.id, shift);
     const pad = run.fontSize * 0.08;
     const { bg, fg } = sampleColors(run.box);
     const edit: TextEdit = {
       id: uid(),
+      source: run.key,
       x: run.x,
       y: run.y,
       fontSize: Math.round(run.fontSize * 10) / 10,
@@ -166,7 +226,7 @@ export function PageEditor({
       cover: { x: run.box.x - pad, y: run.box.y - pad, w: run.box.w + pad * 2, h: run.box.h + pad * 2, color: bg },
     };
     setEdits((l) => [...l, edit]);
-    setSelected(edit.id);
+    setSelected((s) => (shift ? [...s, edit.id] : [edit.id]));
   };
 
   const onStageClick = (e: React.MouseEvent) => {
@@ -174,16 +234,99 @@ export function PageEditor({
       suppressClick.current = false;
       return;
     }
-    if (mode !== 'add') return setSelected(null);
-    const [x, y] = toUser(e.clientX, e.clientY);
-    const edit: TextEdit = { id: uid(), x, y, fontSize: 12, text: 'New text', color: '#000000', rotate: rotation };
+    if (mode === 'select') {
+      if (!e.shiftKey) setSelected([]);
+      return;
+    }
+    // Add mode: click position becomes the top-left of the new text (baseline sits one line lower).
+    const [vx, vy] = toView(e.clientX, e.clientY);
+    const fontSize = 12;
+    const [ux, uy] = userPoint(view, vx, vy + fontSize * 0.95);
+    const edit: TextEdit = { id: uid(), x: ux, y: uy, fontSize, text: 'New text', color: '#000000', rotate: rotation };
     setEdits((l) => [...l, edit]);
-    setSelected(edit.id);
+    setSelected([edit.id]);
     setMode('select');
   };
 
-  const sel = edits.find((e) => e.id === selected) ?? null;
-  const selBox = sel ? textBox(sel.x, sel.y, measure(sel), sel.fontSize, sel.rotate, sel.text.split('\n').length) : null;
+  /* ---------- Dragging ---------- */
+
+  const onBoxPointerDown = (e: React.PointerEvent, id: string) => {
+    if (e.button !== 0) return;
+    e.stopPropagation();
+    e.preventDefault(); // no browser text selection while dragging
+    suppressClick.current = true;
+    try {
+      svgRef.current!.setPointerCapture(e.pointerId);
+    } catch {
+      // pointer already gone; dragging still works while the pointer stays over the page
+    }
+    let ids = selected;
+    let onClick: Gesture['onClick'] = null;
+    if (e.shiftKey) {
+      if (ids.includes(id)) onClick = 'remove';
+      else ids = [...ids, id];
+    } else if (!ids.includes(id)) ids = [id];
+    else if (ids.length > 1) onClick = 'only';
+    setSelected(ids);
+    gesture.current = { id, start: toView(e.clientX, e.clientY), origEdits: edits, ids, moved: false, onClick };
+  };
+
+  const onPointerMove = (e: React.PointerEvent) => {
+    const g = gesture.current;
+    if (!g) return;
+    const [x, y] = toView(e.clientX, e.clientY);
+    let dx = x - g.start[0];
+    let dy = y - g.start[1];
+    if (!g.moved) {
+      if (Math.hypot(dx, dy) < DRAG_THRESHOLD_PX * k) return;
+      g.moved = true;
+      setDragging(true);
+    }
+    // Shift locks the move to the dominant axis.
+    const lock = e.shiftKey ? (Math.abs(dx) >= Math.abs(dy) ? 'x' : 'y') : null;
+    if (lock === 'x') dy = 0;
+    if (lock === 'y') dx = 0;
+
+    const moving = g.origEdits.filter((ed) => g.ids.includes(ed.id));
+    const base = translate(unionRect(moving.map(boxOf)), dx, dy);
+    const targets = snapTargets(alignTargets(g.origEdits, g.ids), page);
+    if (lock !== 'y') dx += snapOffset(xLines(base), targets.x, SNAP_PX * k);
+    if (lock !== 'x') dy += snapOffset(yLines(base), targets.y, SNAP_PX * k);
+
+    const [ux, uy] = viewDeltaToUser(view.transform, dx, dy);
+    setEdits(g.origEdits.map((ed) => (g.ids.includes(ed.id) ? { ...ed, x: ed.x + ux, y: ed.y + uy } : ed)));
+  };
+
+  const onPointerUp = () => {
+    const g = gesture.current;
+    gesture.current = null;
+    setDragging(false);
+    if (!g || g.moved) return;
+    if (g.onClick === 'remove') setSelected(g.ids.filter((x) => x !== g.id));
+    if (g.onClick === 'only') setSelected([g.id]);
+  };
+
+  // Delete removes the selection, Escape clears it (but never while typing in a field).
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (isTyping(e.target)) return;
+      if ((e.key === 'Delete' || e.key === 'Backspace') && selected.length) {
+        e.preventDefault();
+        setEdits((l) => l.filter((x) => !selected.includes(x.id)));
+        setSelected([]);
+      } else if (e.key === 'Escape') {
+        setSelected([]);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [selected]);
+
+  /* ---------- Render ---------- */
+
+  const single = selEdits.length === 1 ? selEdits[0] : null;
+  const sameSize = selEdits.every((e) => e.fontSize === selEdits[0]?.fontSize);
+  const sameColor = selEdits.every((e) => e.color === selEdits[0]?.color);
 
   return (
     <div className="modal-backdrop editor-backdrop">
@@ -191,7 +334,7 @@ export function PageEditor({
         <header className="editor-head">
           <h2>{title}</h2>
           <div className="seg" role="radiogroup" aria-label="Tool">
-            <button className={mode === 'select' ? 'on' : ''} onClick={() => setMode('select')} title="Click existing text to change it">
+            <button className={mode === 'select' ? 'on' : ''} onClick={() => setMode('select')} title="Select and move text, or click existing text to change it">
               <Icon name="cursor" /> Edit text
             </button>
             <button className={mode === 'add' ? 'on' : ''} onClick={() => setMode('add')} title="Click on the page to place a new text box">
@@ -199,29 +342,31 @@ export function PageEditor({
             </button>
           </div>
           <div className="spacer" />
-          <button className="btn ghost" onClick={onClose}>Cancel</button>
-          <button className="btn primary" onClick={() => onSave(edits)}>Apply changes</button>
+          <button className="btn" onClick={onClose}>Cancel</button>
+          <button className="btn primary" onClick={() => onSave(edits)}>
+            Apply changes
+          </button>
         </header>
 
         <div className="editor-body">
-          <div className={`editor-canvas-wrap mode-${mode}`}>
+          <div className={`editor-canvas-wrap mode-${mode}${dragging ? ' is-moving' : ''}`}>
             <div ref={stageRef} className="stage" style={{ width: stageWidth, aspectRatio: `${view.width} / ${view.height}` }}>
               <canvas ref={canvasRef} />
               {!ready && <div className="thumb-loading" />}
               <svg
+                ref={svgRef}
                 className="stage-svg"
                 viewBox={`0 0 ${view.width} ${view.height}`}
                 onClick={onStageClick}
-                onPointerMove={(e) => {
-                  const d = drag.current;
-                  if (!d) return;
-                  const [x, y] = toUser(e.clientX, e.clientY);
-                  update(d.id, { x: d.orig.x + x - d.start[0], y: d.orig.y + y - d.start[1] });
-                }}
-                onPointerUp={() => (drag.current = null)}
+                onPointerDown={() => (suppressClick.current = false)}
+                onPointerMove={onPointerMove}
+                onPointerUp={onPointerUp}
+                onPointerCancel={onPointerUp}
               >
-                <g ref={groupRef} transform={`matrix(${view.transform.join(' ')})`}>
+                {/* PDF user space: original text hit areas and the edits themselves. */}
+                <g transform={`matrix(${view.transform.join(' ')})`}>
                   {mode === 'select' &&
+                    !dragging &&
                     runs.map((r) => (
                       <rect
                         key={r.key}
@@ -232,74 +377,118 @@ export function PageEditor({
                         height={r.box.h}
                         onClick={(e) => {
                           e.stopPropagation();
-                          editRun(r);
+                          editRun(r, e.shiftKey);
                         }}
                       >
                         <title>Click to edit: {r.str}</title>
                       </rect>
                     ))}
-                  {edits.map((ed) => (
-                    <EditShape
+                  <g pointerEvents="none">
+                    {edits.map((ed) => (
+                      <EditShape key={ed.id} edit={ed} />
+                    ))}
+                  </g>
+                </g>
+
+                {/* View space: grab areas, selection frame and smart guides. */}
+                {edits.map((ed) => {
+                  const b = boxOf(ed);
+                  return (
+                    <rect
                       key={ed.id}
-                      edit={ed}
-                      className="edit-text"
+                      className="edit-hit"
+                      x={b.x}
+                      y={b.y}
+                      width={b.w}
+                      height={b.h}
+                      onPointerDown={(e) => onBoxPointerDown(e, ed.id)}
                       onClick={(e) => {
                         e.stopPropagation();
                         suppressClick.current = false;
-                        setSelected(ed.id);
-                      }}
-                      onPointerDown={(e) => {
-                        e.stopPropagation();
-                        suppressClick.current = true;
-                        (e.currentTarget.ownerSVGElement as SVGSVGElement).setPointerCapture(e.pointerId);
-                        setSelected(ed.id);
-                        drag.current = { id: ed.id, start: toUser(e.clientX, e.clientY), orig: ed };
                       }}
                     />
+                  );
+                })}
+
+                <g pointerEvents="none">
+                  {guides.map((g, i) => (
+                    <GuideLine key={i} guide={g} k={k} />
                   ))}
-                  {selBox && <rect className="sel-box" x={selBox.x - 2} y={selBox.y - 2} width={selBox.w + 4} height={selBox.h + 4} />}
+                  {selBoxes.length > 1 &&
+                    selBoxes.map((b, i) => (
+                      <rect key={i} className="sel-outline" x={b.x} y={b.y} width={b.w} height={b.h} />
+                    ))}
+                  {selUnion && <SelectionFrame box={selUnion} k={k} />}
                 </g>
               </svg>
             </div>
           </div>
 
           <aside className="editor-side">
-            {sel ? (
+            {single ? (
               <div className="form">
-                <h3>{sel.cover ? 'Replace text' : 'Text box'}</h3>
-                <textarea autoFocus rows={4} value={sel.text} onChange={(e) => update(sel.id, { text: e.target.value })} />
+                <h3>{single.cover ? 'Replace text' : 'Text box'}</h3>
+                <textarea autoFocus rows={4} value={single.text} onChange={(e) => update([single.id], { text: e.target.value })} />
                 <div className="row">
                   <label>
                     Size
-                    <input type="number" min={4} max={144} step={0.5} value={sel.fontSize} onChange={(e) => update(sel.id, { fontSize: Math.max(4, +e.target.value || 12) })} />
+                    <input type="number" min={4} max={144} step={0.5} value={single.fontSize} onChange={(e) => update([single.id], { fontSize: Math.max(4, +e.target.value || 12) })} />
                   </label>
                   <label>
                     Colour
-                    <input type="color" value={sel.color} onChange={(e) => update(sel.id, { color: e.target.value })} />
+                    <input type="color" value={single.color} onChange={(e) => update([single.id], { color: e.target.value })} />
                   </label>
                 </div>
-                {sel.cover && (
+                {single.cover && (
                   <div className="row">
                     <label className="check">
-                      <input type="checkbox" checked onChange={() => update(sel.id, { cover: undefined })} />
+                      <input type="checkbox" checked onChange={() => update([single.id], { cover: undefined })} />
                       Hide original text
                     </label>
                     <label>
                       Cover
-                      <input type="color" value={sel.cover.color} onChange={(e) => update(sel.id, { cover: { ...sel.cover!, color: e.target.value } })} />
+                      <input type="color" value={single.cover.color} onChange={(e) => update([single.id], { cover: { ...single.cover!, color: e.target.value } })} />
                     </label>
                   </div>
                 )}
-                <p className="muted">Drag the text on the page to move it.</p>
-                <button className="btn danger" onClick={() => (setEdits((l) => l.filter((x) => x.id !== sel.id)), setSelected(null))}>
+                <p className="muted">Drag the box to move it. Hold Shift while dragging to move in a straight line.</p>
+                <button className="btn" onClick={removeSelected}>
                   <Icon name="trash" /> Remove this change
+                </button>
+              </div>
+            ) : selEdits.length > 1 ? (
+              <div className="form">
+                <h3>{selEdits.length} text boxes selected</h3>
+                <div className="row">
+                  <label>
+                    Size
+                    <input
+                      type="number"
+                      min={4}
+                      max={144}
+                      step={0.5}
+                      placeholder="Mixed"
+                      value={sameSize ? selEdits[0].fontSize : ''}
+                      onChange={(e) => +e.target.value && update(selected, { fontSize: Math.max(4, +e.target.value) })}
+                    />
+                  </label>
+                  <label>
+                    Colour
+                    <input type="color" value={sameColor ? selEdits[0].color : '#000000'} onChange={(e) => update(selected, { color: e.target.value })} />
+                  </label>
+                </div>
+                <p className="muted">Drag any selected box to move them together. Shift+click a box to add or remove it.</p>
+                <button className="btn" onClick={removeSelected}>
+                  <Icon name="trash" /> Remove {selEdits.length} changes
                 </button>
               </div>
             ) : (
               <div className="help">
                 <h3>How to edit</h3>
-                <p><strong>Edit text:</strong> hover the page and click a highlighted piece of text to replace it.</p>
+                <p><strong>Change text:</strong> click a highlighted piece of text on the page.</p>
                 <p><strong>Add text box:</strong> choose the tool, then click where the new text should go.</p>
+                <p><strong>Select:</strong> click a box. Hold Shift and click to select several.</p>
+                <p><strong>Move:</strong> drag a box from anywhere inside it. Hold Shift to move only horizontally or vertically. Red guides show when boxes line up.</p>
                 {ready && !runs.length && (
                   <p className="note">This page has no selectable text (it may be a scan). You can still add text boxes.</p>
                 )}
@@ -311,7 +500,7 @@ export function PageEditor({
                 <ul>
                   {edits.map((e) => (
                     <li key={e.id}>
-                      <button className={e.id === selected ? 'on' : ''} onClick={() => setSelected(e.id)}>
+                      <button className={selected.includes(e.id) ? 'on' : ''} onClick={(ev) => selectFromList(e.id, ev.shiftKey)}>
                         {e.text.trim() || '(empty)'}
                       </button>
                     </li>
@@ -323,6 +512,60 @@ export function PageEditor({
         </div>
       </div>
     </div>
+  );
+}
+
+/** View-space point → PDF user space. */
+function userPoint(view: PageView, vx: number, vy: number): [number, number] {
+  const [, , , , e, f] = view.transform;
+  return viewDeltaToUser(view.transform, vx - e, vy - f);
+}
+
+/** Selection rectangle with corner handles and a W × H size label, Figma style. */
+function SelectionFrame({ box, k }: { box: Rect; k: number }) {
+  const hs = 6 * k;
+  const label = `${Math.round(box.w)} × ${Math.round(box.h)}`;
+  const fs = 11 * k;
+  const lw = (label.length * 6.4 + 12) * k;
+  const lh = 18 * k;
+  const corners: Array<[number, number]> = [
+    [box.x, box.y],
+    [box.x + box.w, box.y],
+    [box.x, box.y + box.h],
+    [box.x + box.w, box.y + box.h],
+  ];
+  return (
+    <g className="sel-frame">
+      <rect className="sel-box" x={box.x} y={box.y} width={box.w} height={box.h} />
+      {corners.map(([x, y], i) => (
+        <rect key={i} className="sel-handle" x={x - hs / 2} y={y - hs / 2} width={hs} height={hs} />
+      ))}
+      <rect className="sel-label" x={box.x + box.w / 2 - lw / 2} y={box.y + box.h + 6 * k} width={lw} height={lh} rx={3 * k} />
+      <text className="sel-label-text" x={box.x + box.w / 2} y={box.y + box.h + 6 * k + lh / 2} fontSize={fs} textAnchor="middle" dominantBaseline="central">
+        {label}
+      </text>
+    </g>
+  );
+}
+
+function GuideLine({ guide, k }: { guide: Guide; k: number }) {
+  const s = 3 * k;
+  const pt = (along: number): [number, number] => (guide.axis === 'x' ? [guide.pos, along] : [along, guide.pos]);
+  const [x1, y1] = pt(guide.from);
+  const [x2, y2] = pt(guide.to);
+  return (
+    <g stroke={GUIDE_COLOR} strokeWidth={1} vectorEffect="non-scaling-stroke">
+      <line x1={x1} y1={y1} x2={x2} y2={y2} vectorEffect="non-scaling-stroke" />
+      {guide.marks.map((m, i) => {
+        const [cx, cy] = pt(m);
+        return (
+          <g key={i}>
+            <line x1={cx - s} y1={cy - s} x2={cx + s} y2={cy + s} vectorEffect="non-scaling-stroke" />
+            <line x1={cx - s} y1={cy + s} x2={cx + s} y2={cy - s} vectorEffect="non-scaling-stroke" />
+          </g>
+        );
+      })}
+    </g>
   );
 }
 
