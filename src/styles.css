@@ -1,4 +1,5 @@
-/* Dark-only theme: pure black background, blue accent, white button labels. */
+/* Dark-only theme: pure black background, blue accent for focus and selection,
+   white primary buttons with black labels. */
 :root {
   --bg: #000000;
   --surface: #000000;
@@ -14,6 +15,14 @@
   --accent-hover: #4174d6;
   --accent-ink: #ffffff;
   --accent-soft: rgb(49 102 202 / 30%);
+  /* Secondary buttons: solid greys matching how the translucent --btn-2 tint looks
+     on a dialog (--surface-raised), so buttons look the same on any background. */
+  --btn: #2c2c2c;
+  --btn-hover: #3a3a3a;
+  /* Primary and pressed (active) buttons. */
+  --primary: #ffffff;
+  --primary-hover: #e3e3e3;
+  --primary-ink: #000000;
   --focus: #5b8cf0;
   --danger: #ff6b6b;
   --shadow: 0 1px 2px rgb(0 0 0 / 60%), 0 4px 14px rgb(0 0 0 / 50%);
@@ -54,22 +63,20 @@ button, input, select, textarea { font: inherit; color: inherit; }
 /* ---------- Buttons ---------- */
 .btn {
   display: inline-flex; align-items: center; gap: 6px; height: 34px; padding: 0 12px;
-  border: 0; border-radius: 8px; background: var(--btn-2); color: #fff;
+  border: 0; border-radius: 8px; background: var(--btn); color: #fff;
   cursor: pointer; white-space: nowrap; font-weight: 500;
 }
-.btn:hover:not(:disabled) { background: var(--btn-2-hover); }
+.btn:hover:not(:disabled) { background: var(--btn-hover); }
 .btn:disabled { opacity: 0.4; cursor: default; }
 .btn.icon-only { width: 34px; padding: 0; justify-content: center; }
-.btn.primary { background: var(--accent); color: var(--accent-ink); }
-.btn.primary:hover:not(:disabled) { background: var(--accent-hover); }
-.btn.active { background: var(--accent); color: #fff; }
-.btn.active:hover:not(:disabled) { background: var(--accent-hover); }
-.badge { background: #fff; color: var(--accent); border-radius: 99px; padding: 0 7px; font-size: 12px; font-weight: 600; line-height: 18px; }
+.btn.primary, .btn.active { background: var(--primary); color: var(--primary-ink); }
+.btn.primary:hover:not(:disabled), .btn.active:hover:not(:disabled) { background: var(--primary-hover); }
+.badge { background: var(--primary); color: var(--primary-ink); border-radius: 99px; padding: 0 7px; font-size: 12px; font-weight: 600; line-height: 18px; }
 .icon-btn {
   display: inline-grid; place-items: center; width: 32px; height: 32px; border: 0; border-radius: 8px;
   background: transparent; cursor: pointer; color: #fff;
 }
-.icon-btn:hover:not(:disabled) { background: var(--btn-2-hover); }
+.icon-btn:hover:not(:disabled) { background: var(--btn-hover); }
 .icon-btn:disabled { opacity: 0.35; cursor: default; }
 .icon-btn.danger:hover { color: var(--danger); }
 
@@ -262,10 +269,10 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .toast.error { background: var(--danger); color: #fff; }
 .toast.snack { display: flex; align-items: center; gap: 16px; padding: 6px 6px 6px 16px; }
 .snack-action {
-  border: 0; border-radius: 6px; background: var(--btn-2); color: #fff; font-weight: 600;
+  border: 0; border-radius: 6px; background: var(--btn); color: #fff; font-weight: 600;
   padding: 6px 12px; cursor: pointer;
 }
-.snack-action:hover { background: var(--btn-2-hover); }
+.snack-action:hover { background: var(--btn-hover); }
 
 @media (max-width: 760px) {
   .panes.split { grid-template-columns: 1fr; grid-template-rows: 1fr 1fr; }
