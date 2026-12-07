@@ -58,7 +58,27 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .logo { display: grid; place-items: center; width: 32px; height: 32px; border-radius: 8px; background: var(--accent); color: var(--accent-ink); }
 .top-tools { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .zoom { display: flex; align-items: center; gap: 8px; color: var(--muted); font-size: 13px; padding: 0 6px; }
-.zoom input { width: 110px; accent-color: var(--accent); }
+/* Size slider: white fill and thumb on a 12% white track. --fill (0–1) is set inline
+   from the value; the fill stop follows the thumb's centre, not the track's ends. */
+.zoom input {
+  --thumb: 18px;
+  width: 110px; height: var(--thumb); margin: 0; background: transparent; cursor: pointer;
+  -webkit-appearance: none; appearance: none;
+}
+.zoom input::-webkit-slider-runnable-track {
+  height: 6px; border-radius: 99px;
+  background: linear-gradient(to right,
+    #fff calc(var(--thumb) / 2 + (100% - var(--thumb)) * var(--fill, 0)),
+    rgb(255 255 255 / 12%) 0);
+}
+.zoom input::-webkit-slider-thumb {
+  -webkit-appearance: none; appearance: none;
+  width: var(--thumb); height: var(--thumb); margin-top: calc((6px - var(--thumb)) / 2);
+  border: 0; border-radius: 50%; background: #fff;
+}
+.zoom input::-moz-range-track { height: 6px; border-radius: 99px; background: rgb(255 255 255 / 12%); }
+.zoom input::-moz-range-progress { height: 6px; border-radius: 99px; background: #fff; }
+.zoom input::-moz-range-thumb { width: var(--thumb); height: var(--thumb); border: 0; border-radius: 50%; background: #fff; }
 
 /* ---------- Buttons ---------- */
 .btn {

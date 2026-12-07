@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import type { CSSProperties } from 'react';
 import {
   DndContext,
   DragOverlay,
@@ -244,7 +245,11 @@ export function App() {
             </button>
             <label className="zoom" title="Thumbnail size">
               <span>Size</span>
-              <input type="range" min={100} max={320} step={10} value={thumbWidth} onChange={(e) => setThumbWidth(+e.target.value)} />
+              <input
+                type="range" min={100} max={320} step={10} value={thumbWidth}
+                onChange={(e) => setThumbWidth(+e.target.value)}
+                style={{ '--fill': (thumbWidth - 100) / (320 - 100) } as CSSProperties}
+              />
             </label>
             <button className="icon-btn" onClick={undo} disabled={!canUndo} title="Undo (Ctrl+Z)">
               <Icon name="undo" />
