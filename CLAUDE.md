@@ -15,7 +15,7 @@ Deploy: pushing to `main` runs `.github/workflows/deploy.yml`, which publishes `
 
 Client-only SPA (React 19 + TypeScript). No backend; PDFs never leave the browser. Compression is a UI placeholder (`CompressDialog`); see README "Compression plan".
 
-**Data model (`src/types.ts`)**: Source PDFs (`SourceDoc`) are loaded once and never mutated. The workspace has two panes (`left`/`right`). Each pane is an ordered list of `PageItem`s that *reference* source pages (`docId` + `pageIndex`) or are text-only pages. Merging means appending references, and moving between panes means moving references. Text edits (`TextEdit`) are overlays stored on the page item and are applied only on export.
+**Data model (`src/types.ts`)**: Source PDFs (`SourceDoc`) are loaded once and never mutated. The workspace has two panes (`left`/`right`). Each pane is an ordered list of `PageItem`s that *reference* source pages (`docId` + `pageIndex`) or are text-only pages. Merging means appending references, and moving between panes means moving references. Edits are overlays stored on the page item (`PageEdit = TextEdit | ImageEdit`) and are applied only on export. `TextEdit` has no `kind` (it predates images); use `isTextEdit` / `isImageEdit`.
 
 **Coordinates**: Everything is stored in PDF user space (points, y-up), which pdf-lib draws in directly. `PageView.transform` is the pdf.js viewport matrix at scale 1. Previews and the editor put SVG overlays inside `<g transform="matrix(...)">` so they line up on rotated pages and pages with offset mediaboxes. `src/pdf/geometry.ts` has the helpers.
 
@@ -26,6 +26,8 @@ Client-only SPA (React 19 + TypeScript). No backend; PDFs never leave the browse
 **State (`src/state.ts`)**: `useWorkspace` is a reducer with undo/redo. Each `update()` is one undo step, except during a drag: `beginGesture`/`endGesture` collapse a whole drag (including cross-pane moves in `onDragOver`) into a single step. Undo never removes loaded `docs`.
 
 **Text editing (`PageEditor.tsx`)**: True in-place PDF text editing isn't possible here. "Replace" creates a `TextEdit` with a `cover` rect whose background and text colours are sampled from the rendered canvas, then draws the new text over it. The original text remains in the file.
+
+**Signatures**: an `ImageEdit` holds a trimmed transparent PNG data URL, anchored at its bottom-left and rotated by the page's display rotation, drawn with the same transform in SVG (`EditShape`) and pdf-lib (`drawImage`). Placement and corner-resize work on the view-space box and convert back with `imageFromViewBox` (divides by `viewScale` for /UserUnit pages). `src/signatures/raster.ts` turns typed/drawn/uploaded input into PNGs (≤ 800 px, background removal for uploads); `store.ts` keeps saved marks in `localStorage`. `SignatureDialog` and its bundled handwriting fonts (`@fontsource`) are lazy-loaded. Export embeds each distinct PNG once.
 
 ## Gotchas
 

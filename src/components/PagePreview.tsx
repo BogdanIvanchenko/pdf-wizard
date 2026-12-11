@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
-import type { PageItem, PageView, SourceDoc, TextEdit, TextPageItem } from '../types';
+import type { PageEdit, PageItem, PageView, SourceDoc, TextPageItem } from '../types';
+import { isImageEdit } from '../types';
 import { getThumbnail } from '../pdf/pdfjs';
 import { LINE_HEIGHT, TEXT_PAGE_MARGIN } from '../pdf/geometry';
 
-/** SVG layer that shows text edits on top of a rendered page, in PDF user space. */
-export function EditsOverlay({ view, edits, className }: { view: PageView; edits: TextEdit[]; className?: string }) {
+/** SVG layer that shows edits (text and signatures) on top of a rendered page, in PDF user space. */
+export function EditsOverlay({ view, edits, className }: { view: PageView; edits: PageEdit[]; className?: string }) {
   if (!edits.length) return null;
   return (
     <svg className={className ?? 'overlay'} viewBox={`0 0 ${view.width} ${view.height}`} aria-hidden>
@@ -17,7 +18,20 @@ export function EditsOverlay({ view, edits, className }: { view: PageView; edits
   );
 }
 
-export function EditShape({ edit, ...rest }: { edit: TextEdit } & React.SVGProps<SVGTextElement>) {
+export function EditShape({ edit }: { edit: PageEdit }) {
+  if (isImageEdit(edit)) {
+    // Same transform pdf-lib's drawImage uses: rotate about the bottom-left corner, image rows top-down.
+    return (
+      <image
+        href={edit.src}
+        y={-edit.h}
+        width={edit.w}
+        height={edit.h}
+        preserveAspectRatio="none"
+        transform={`translate(${edit.x} ${edit.y}) rotate(${edit.rotate}) scale(1 -1)`}
+      />
+    );
+  }
   const c = edit.cover;
   return (
     <>
@@ -28,7 +42,6 @@ export function EditShape({ edit, ...rest }: { edit: TextEdit } & React.SVGProps
         fill={edit.color}
         fontFamily="Helvetica, Arial, 'DejaVu Sans', sans-serif"
         style={{ whiteSpace: 'pre' }}
-        {...rest}
       >
         {edit.text.split('\n').map((line, i) => (
           <tspan key={i} x={0} dy={i === 0 ? 0 : edit.fontSize * LINE_HEIGHT}>

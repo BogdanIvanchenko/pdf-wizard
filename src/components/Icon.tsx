@@ -15,6 +15,7 @@ const paths = {
   clear: 'M5 12h14',
   cursor: 'M5 3l14 8-6 2-2 6z',
   textAdd: 'M4 6h10M9 6v12M15 15h6M18 12v6',
+  sign: 'M3 16c2.5 0 3.5-8 5.5-8S9 16 11 16s2-4 3.5-4 1 3 2.5 3 2-1.5 3-1.5M3 20h18',
 } as const;
 
 export type IconName = keyof typeof paths;

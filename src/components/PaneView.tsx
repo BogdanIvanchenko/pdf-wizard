@@ -17,6 +17,8 @@ interface Props {
   onRename: (name: string) => void;
   onAddFiles: (files: File[]) => void;
   onEditPage: (item: PageItem) => void;
+  /** Opens a PDF page's editor with the Sign menu showing. */
+  onSignPage: (item: PageItem) => void;
   onDeletePage: (id: string) => void;
   onCopyAcross: (id: string) => void;
 }
@@ -85,6 +87,7 @@ export function PaneView(p: Props) {
               width={p.thumbWidth}
               sourceLabel={multipleSources ? (item.kind === 'pdf' ? docs[item.docId].name : undefined) : undefined}
               onEdit={() => p.onEditPage(item)}
+              onSign={item.kind === 'pdf' ? () => p.onSignPage(item) : undefined}
               onDelete={() => p.onDeletePage(item.id)}
               onCopyAcross={p.split ? () => p.onCopyAcross(item.id) : undefined}
               copyDirection={other}

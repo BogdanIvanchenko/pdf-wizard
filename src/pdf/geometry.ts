@@ -34,6 +34,50 @@ export function viewDeltaToUser(m: Matrix, dx: number, dy: number): [number, num
   return [(d * dx - c * dy) / det, (-b * dx + a * dy) / det];
 }
 
+/**
+ * View units per user-space unit. pdf.js scales the viewport by the page's
+ * /UserUnit, so view units are always physical points (1/72 inch) while user-space
+ * units are UserUnit points. This is 1 for almost every PDF.
+ */
+export function viewScale(view: PageView): number {
+  const [a, b] = view.transform;
+  return Math.hypot(a, b) || 1;
+}
+
+/** View-space point → PDF user space. */
+export function userPoint(view: PageView, vx: number, vy: number): [number, number] {
+  const [, , , , e, f] = view.transform;
+  return viewDeltaToUser(view.transform, vx - e, vy - f);
+}
+
+/** Axis-aligned user-space box of a w × h rectangle anchored at its bottom-left (x, y) and rotated `rotateDeg` CCW. */
+export function rotatedBox(x: number, y: number, w: number, h: number, rotateDeg: number): Rect {
+  const { along } = textAxes(rotateDeg);
+  const up = [-along[1], along[0]];
+  const xs: number[] = [];
+  const ys: number[] = [];
+  for (const t of [0, w]) {
+    for (const v of [0, h]) {
+      xs.push(x + along[0] * t + up[0] * v);
+      ys.push(y + along[1] * t + up[1] * v);
+    }
+  }
+  const minX = Math.min(...xs);
+  const minY = Math.min(...ys);
+  return { x: minX, y: minY, w: Math.max(...xs) - minX, h: Math.max(...ys) - minY };
+}
+
+/**
+ * Image fields for an upright image filling `box` (view space). Images are always
+ * rotated by the page's display rotation, so on screen their width runs left to
+ * right and the anchor (their bottom-left) is the box's bottom-left corner.
+ */
+export function imageFromViewBox(view: PageView, box: Rect): { x: number; y: number; w: number; h: number; rotate: number } {
+  const s = viewScale(view);
+  const [x, y] = userPoint(view, box.x, box.y + box.h);
+  return { x, y, w: box.w / s, h: box.h / s, rotate: pageRotation(view) };
+}
+
 /** Unit vectors for a text direction: along the line, and "next line" (downwards). */
 export function textAxes(rotateDeg: number) {
   const r = (rotateDeg * Math.PI) / 180;

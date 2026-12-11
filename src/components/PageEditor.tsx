@@ -1,26 +1,54 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import type { PdfPageItem, PageView, Rect, TextEdit } from '../types';
-import { uid } from '../types';
+import { Suspense, lazy, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import type { ImageEdit, PageEdit, PdfPageItem, PageView, Rect, TextEdit } from '../types';
+import { isImageEdit, isTextEdit, uid } from '../types';
 import { getPage, renderToCanvas } from '../pdf/pdfjs';
-import { applyMatrix, pageRotation, rectToView, textBox, viewDeltaToUser } from '../pdf/geometry';
+import { applyMatrix, imageFromViewBox, pageRotation, rectToView, rotatedBox, textBox, userPoint, viewDeltaToUser, viewScale } from '../pdf/geometry';
 import { findGuides, snapOffset, snapTargets, translate, unionRect, xLines, yLines } from '../pdf/guides';
 import type { Guide } from '../pdf/guides';
+import { StorageFullError, useSavedMarks } from '../signatures/store';
+import type { MarkKind } from '../signatures/store';
+import type { MarkImage } from '../signatures/raster';
 import { EditShape } from './PagePreview';
+import { SignMenu } from './SignMenu';
+import { Modal } from './Dialogs';
 import { Icon } from './Icon';
 import undoIcon from '../assets/editor/arrow-u-up-left.svg';
 import redoIcon from '../assets/editor/arrow-u-up-right.svg';
 import helpIcon from '../assets/editor/question-mark.svg';
 
+// The Create signature dialog and its handwriting fonts load only when first needed.
+// If that file can't be fetched (offline, or the app was redeployed since this tab
+// opened), a small dialog says so instead of the error taking down the workspace.
+const loadSignatureDialog = () => import('./SignatureDialog');
+const SignatureDialog = lazy(() => loadSignatureDialog().catch(() => ({ default: SignatureLoadFailed })));
+
+function SignatureLoadFailed({ onClose }: { onClose: () => void }) {
+  return (
+    <Modal title="Sign" onClose={onClose}>
+      <div className="compress">
+        <p>The signature tools couldn’t be loaded. Check your connection, save your work, then reload the page.</p>
+        <div className="modal-actions">
+          <button className="btn primary" onClick={onClose} autoFocus>
+            OK
+          </button>
+        </div>
+      </div>
+    </Modal>
+  );
+}
+
 /**
- * Text editing on a PDF page. PDFs don't store editable paragraphs, so an
- * "edit" hides the original text under a rectangle filled with the background
- * colour and writes the new text on top. New text boxes can be placed anywhere.
+ * Editing a PDF page: text and signatures. PDFs don't store editable paragraphs,
+ * so a text "edit" hides the original text under a rectangle filled with the
+ * background colour and writes the new text on top. New text boxes and
+ * signatures (images) can be placed anywhere.
  *
  * Interaction works like Figma: click selects, Shift+click adds/removes from the
  * selection, drag anywhere on a box moves the whole selection with smart-guide
- * snapping, and holding Shift while dragging locks the move to one axis.
+ * snapping, and holding Shift while dragging locks the move to one axis. A single
+ * selected signature has corner handles that resize it (aspect ratio kept).
  * Selection, guides and hit areas are drawn in view space (screen orientation);
- * the text itself is drawn in PDF user space.
+ * the edits themselves are drawn in PDF user space.
  */
 
 interface TextRun {
@@ -33,32 +61,65 @@ interface TextRun {
   box: Rect;
 }
 
-type Mode = 'select' | 'add';
+type Mode = 'select' | 'add' | 'sign';
 
-interface Gesture {
+interface MoveGesture {
+  type: 'move';
   id: string;
   start: [number, number];
-  origEdits: TextEdit[];
+  origEdits: PageEdit[];
   ids: string[];
   moved: boolean;
   /** What a plain click (no drag) does on pointer-up. */
   onClick: 'remove' | 'only' | null;
 }
 
+/** Corner being dragged: 0 top-left, 1 top-right, 2 bottom-left, 3 bottom-right (view space). */
+type Corner = 0 | 1 | 2 | 3;
+
+interface ResizeGesture {
+  type: 'resize';
+  id: string;
+  start: [number, number];
+  corner: Corner;
+  origEdits: PageEdit[];
+  /** View-space box of the image when the drag started. */
+  origBox: Rect;
+  moved: boolean;
+}
+
+type Gesture = MoveGesture | ResizeGesture;
+
+/** A signature chosen in the Sign menu, waiting for a click on the page. */
+interface PendingMark extends MarkImage {
+  kind: MarkKind;
+}
+
 const DRAG_THRESHOLD_PX = 3;
 const SNAP_PX = 6;
 const GUIDE_COLOR = '#f24822';
+/** Default placed width and the smallest a signature can be resized to, in printed points (view units). */
+const MARK_WIDTH: Record<MarkKind, number> = { signature: 160, initials: 60 };
+const MIN_MARK_WIDTH = 12;
+/** Corner handle hit area, in CSS pixels. */
+const HANDLE_HIT_PX = 16;
 
 function toHex(r: number, g: number, b: number) {
   return '#' + [r, g, b].map((v) => v.toString(16).padStart(2, '0')).join('');
 }
 
 const isTyping = (t: EventTarget | null) => t instanceof Element && !!t.closest('input, textarea, select, [contenteditable]');
+/** Arrow keys move the selection, except while a control that uses them (fields, radio groups, tabs) has focus. */
+const usesArrows = (t: EventTarget | null) =>
+  t instanceof Element && !!t.closest('input, textarea, select, [role="radio"], [role="tab"], [role="slider"], [contenteditable]');
+
+const NUDGE: Record<string, [number, number]> = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
 
 export function PageEditor({
   item,
   view,
   defaultName,
+  initialTool,
   onSave,
   onClose,
 }: {
@@ -66,7 +127,9 @@ export function PageEditor({
   view: PageView;
   /** "Page N", shown when the page has no name of its own. */
   defaultName: string;
-  onSave: (edits: TextEdit[], name: string | undefined) => void;
+  /** Open with the Sign menu showing (from a page card's Sign action). */
+  initialTool?: 'sign';
+  onSave: (edits: PageEdit[], name: string | undefined) => void;
   onClose: () => void;
 }) {
   const [name, setName] = useState(item.name ?? defaultName);
@@ -80,15 +143,22 @@ export function PageEditor({
   const svgRef = useRef<SVGSVGElement>(null);
   const scaleRef = useRef(1);
   const [runs, setRuns] = useState<TextRun[]>([]);
-  const [edits, setEdits] = useState<TextEdit[]>(item.edits);
+  const [edits, setEdits] = useState<PageEdit[]>(item.edits);
   // Undo history of this editing session. Consecutive changes with the same key
   // (typing in one box, dragging a colour picker) collapse into one step.
-  const [hist, setHist] = useState<{ past: TextEdit[][]; future: TextEdit[][] }>({ past: [], future: [] });
+  const [hist, setHist] = useState<{ past: PageEdit[][]; future: PageEdit[][] }>({ past: [], future: [] });
   const editsRef = useRef(edits);
   editsRef.current = edits;
   const lastKey = useRef<string | null>(null);
   const [selected, setSelected] = useState<string[]>([]);
   const [mode, setMode] = useState<Mode>('select');
+  // Signatures: the saved list, the Sign menu, the Create dialog and the mark waiting to be placed.
+  const saved = useSavedMarks();
+  const [menuOpen, setMenuOpen] = useState(initialTool === 'sign');
+  const [creating, setCreating] = useState<MarkKind | null>(null);
+  const [pending, setPending] = useState<PendingMark | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const signButton = useRef<HTMLButtonElement>(null);
   const [ready, setReady] = useState(false);
   const [stageWidth, setStageWidth] = useState(0);
   const [dragging, setDragging] = useState(false);
@@ -96,8 +166,10 @@ export function PageEditor({
   // Pointer capture retargets the click after a drag to the <svg>; that click must not clear the selection.
   const suppressClick = useRef(false);
   const rotation = pageRotation(view);
-  /** Page points per CSS pixel, to keep handles and labels a constant on-screen size. */
+  /** View units per CSS pixel, to keep handles and labels a constant on-screen size. */
   const k = stageWidth ? view.width / stageWidth : 1;
+  /** View units (physical points) per user-space unit: 1 unless the page has a /UserUnit. */
+  const unit = viewScale(view);
 
   // Fit page into the available width (and height for landscape-ish pages).
   useLayoutEffect(() => {
@@ -151,14 +223,16 @@ export function PageEditor({
 
   /* ---------- Geometry in view space ---------- */
 
-  const boxOf = (e: TextEdit): Rect =>
-    rectToView(view.transform, textBox(e.x, e.y, measure(e), e.fontSize, e.rotate, e.text.split('\n').length));
+  const boxOf = (e: PageEdit): Rect =>
+    isImageEdit(e)
+      ? rectToView(view.transform, rotatedBox(e.x, e.y, e.w, e.h, e.rotate))
+      : rectToView(view.transform, textBox(e.x, e.y, measure(e), e.fontSize, e.rotate, e.text.split('\n').length));
   const runBoxes = useMemo(() => runs.map((r) => ({ key: r.key, box: rectToView(view.transform, r.box) })), [runs, view.transform]);
   const page = { width: view.width, height: view.height };
 
   /** Everything a selection can align to: other boxes and the original text (except the text it replaces). */
-  const alignTargets = (list: TextEdit[], ids: string[]): Rect[] => {
-    const sources = new Set(list.filter((e) => ids.includes(e.id)).map((e) => e.source));
+  const alignTargets = (list: PageEdit[], ids: string[]): Rect[] => {
+    const sources = new Set(list.filter((e) => ids.includes(e.id) && isTextEdit(e)).map((e) => (e as TextEdit).source));
     return [
       ...list.filter((e) => !ids.includes(e.id)).map(boxOf),
       ...runBoxes.filter((r) => !sources.has(r.key)).map((r) => r.box),
@@ -215,7 +289,7 @@ export function PageEditor({
   };
 
   /** Records an undo step (unless it continues the previous change with the same key) and applies `next`. */
-  const commit = (fn: (list: TextEdit[]) => TextEdit[], key: string | null = null) => {
+  const commit = (fn: (list: PageEdit[]) => PageEdit[], key: string | null = null) => {
     const prev = editsRef.current;
     const next = fn(prev);
     if (next === prev) return;
@@ -226,7 +300,7 @@ export function PageEditor({
     setEdits(next);
   };
 
-  const keepExisting = (list: TextEdit[]) => setSelected((s) => s.filter((id) => list.some((e) => e.id === id)));
+  const keepExisting = (list: PageEdit[]) => setSelected((s) => s.filter((id) => list.some((e) => e.id === id)));
 
   const undo = () => {
     if (!hist.past.length) return;
@@ -246,11 +320,71 @@ export function PageEditor({
     keepExisting(next);
   };
 
-  const update = (ids: string[], patch: Partial<TextEdit>) =>
+  /** Changes text boxes only (signatures in `ids` are left alone). */
+  const updateText = (ids: string[], patch: Partial<Omit<TextEdit, 'id'>>) =>
     commit(
-      (list) => list.map((e) => (ids.includes(e.id) ? { ...e, ...patch } : e)),
-      `${Object.keys(patch).join(',')}:${ids.join(',')}`,
+      (list) => list.map((e) => (ids.includes(e.id) && isTextEdit(e) ? { ...e, ...patch } : e)),
+      `text:${Object.keys(patch).join(',')}:${ids.join(',')}`,
     );
+
+  /** Changes one signature. */
+  const updateImage = (id: string, patch: Partial<Omit<ImageEdit, 'id' | 'kind'>>, key: string | null) =>
+    commit((list) => list.map((e) => (e.id === id && isImageEdit(e) ? { ...e, ...patch } : e)), key);
+
+  /** Moves the selection by (dx, dy) view units; repeated presses of the same key form one undo step. */
+  const nudge = (dx: number, dy: number) => {
+    const [ux, uy] = viewDeltaToUser(view.transform, dx, dy);
+    commit((list) => list.map((e) => (selected.includes(e.id) ? { ...e, x: e.x + ux, y: e.y + uy } : e)), `nudge:${selected.join(',')}`);
+  };
+
+  /**
+   * Puts a signature on the page centred on (cx, cy) in view space, at its default
+   * width (smaller if the page is small), kept inside the page, and selects it.
+   */
+  const placeMark = (mark: PendingMark, cx: number, cy: number) => {
+    const aspect = mark.height / mark.width;
+    let w = MARK_WIDTH[mark.kind];
+    w = Math.min(w, view.width * 0.4, (view.height * 0.4) / aspect);
+    const h = w * aspect;
+    const x = Math.min(Math.max(cx - w / 2, 0), Math.max(0, view.width - w));
+    const y = Math.min(Math.max(cy - h / 2, 0), Math.max(0, view.height - h));
+    const edit: ImageEdit = { id: uid(), kind: 'image', src: mark.src, ...imageFromViewBox(view, { x, y, w, h }) };
+    commit((l) => [...l, edit]);
+    setSelected([edit.id]);
+    setPending(null);
+    setMode('select');
+  };
+
+  /** A mark chosen from the menu or just created: click to place it, or (keyboard) place it in the middle at once. */
+  const chooseMark = (mark: PendingMark, immediately: boolean) => {
+    setMenuOpen(false);
+    if (immediately) {
+      placeMark(mark, view.width / 2, view.height / 2);
+      signButton.current?.focus();
+      return;
+    }
+    setPending(mark);
+    setSelected([]);
+    setMode('sign');
+  };
+
+  const onCreated = (image: MarkImage, byKeyboard: boolean) => {
+    const kind = creating ?? 'signature';
+    setCreating(null);
+    try {
+      saved.add({ kind, ...image });
+      setNotice(null);
+    } catch (err) {
+      // Still usable on this page, just not remembered.
+      setNotice(err instanceof StorageFullError ? `${err.message} Forget an old one to make room.` : null);
+    }
+    chooseMark({ kind, ...image }, byKeyboard);
+  };
+
+  const closeMenu = () => {
+    setMenuOpen(false);
+    signButton.current?.focus();
+  };
 
   const removeSelected = () => {
     commit((l) => l.filter((x) => !selected.includes(x.id)));
@@ -261,7 +395,7 @@ export function PageEditor({
     setSelected((s) => (shift ? (s.includes(id) ? s.filter((x) => x !== id) : [...s, id]) : [id]));
 
   const editRun = (run: TextRun, shift: boolean) => {
-    const existing = edits.find((e) => e.source === run.key);
+    const existing = edits.find((e) => isTextEdit(e) && e.source === run.key);
     if (existing) return selectFromList(existing.id, shift);
     const pad = run.fontSize * 0.08;
     const { bg, fg } = sampleColors(run.box);
@@ -289,10 +423,14 @@ export function PageEditor({
       if (!e.shiftKey) setSelected([]);
       return;
     }
-    // Add mode: click position becomes the top-left of the new text (baseline sits one line lower).
     const [vx, vy] = toView(e.clientX, e.clientY);
+    if (mode === 'sign') {
+      if (pending) placeMark(pending, vx, vy);
+      return;
+    }
+    // Add mode: click position becomes the top-left of the new text (baseline sits one line lower).
     const fontSize = 12;
-    const [ux, uy] = userPoint(view, vx, vy + fontSize * 0.95);
+    const [ux, uy] = userPoint(view, vx, vy + fontSize * 0.95 * unit);
     const edit: TextEdit = { id: uid(), x: ux, y: uy, fontSize, text: 'New text', color: '#000000', rotate: rotation };
     commit((l) => [...l, edit]);
     setSelected([edit.id]);
@@ -312,20 +450,56 @@ export function PageEditor({
       // pointer already gone; dragging still works while the pointer stays over the page
     }
     let ids = selected;
-    let onClick: Gesture['onClick'] = null;
+    let onClick: MoveGesture['onClick'] = null;
     if (e.shiftKey) {
       if (ids.includes(id)) onClick = 'remove';
       else ids = [...ids, id];
     } else if (!ids.includes(id)) ids = [id];
     else if (ids.length > 1) onClick = 'only';
     setSelected(ids);
-    gesture.current = { id, start: toView(e.clientX, e.clientY), origEdits: edits, ids, moved: false, onClick };
+    gesture.current = { type: 'move', id, start: toView(e.clientX, e.clientY), origEdits: edits, ids, moved: false, onClick };
+  };
+
+  const onHandlePointerDown = (e: React.PointerEvent, img: ImageEdit, corner: Corner) => {
+    if (e.button !== 0) return;
+    e.stopPropagation();
+    e.preventDefault();
+    suppressClick.current = true;
+    try {
+      svgRef.current!.setPointerCapture(e.pointerId);
+    } catch {
+      // see onBoxPointerDown
+    }
+    gesture.current = { type: 'resize', id: img.id, start: toView(e.clientX, e.clientY), corner, origEdits: edits, origBox: boxOf(img), moved: false };
+  };
+
+  /** Resizes from the dragged corner with the opposite corner fixed and the aspect ratio kept. */
+  const resizeTo = (g: ResizeGesture, px: number, py: number) => {
+    const b = g.origBox;
+    const left = g.corner === 0 || g.corner === 2;
+    const top = g.corner === 0 || g.corner === 1;
+    const ax = left ? b.x + b.w : b.x;
+    const ay = top ? b.y + b.h : b.y;
+    const ratio = b.h / b.w;
+    const w = Math.max(MIN_MARK_WIDTH, Math.abs(px - ax), Math.abs(py - ay) / ratio);
+    const h = w * ratio;
+    const box = { x: left ? ax - w : ax, y: top ? ay - h : ay, w, h };
+    setEdits(g.origEdits.map((ed) => (ed.id === g.id && isImageEdit(ed) ? { ...ed, ...imageFromViewBox(view, box) } : ed)));
   };
 
   const onPointerMove = (e: React.PointerEvent) => {
     const g = gesture.current;
     if (!g) return;
     const [x, y] = toView(e.clientX, e.clientY);
+    if (g.type === 'resize') {
+      if (!g.moved) {
+        if (Math.hypot(x - g.start[0], y - g.start[1]) < DRAG_THRESHOLD_PX * k) return;
+        g.moved = true;
+        setDragging(true);
+      }
+      resizeTo(g, x, y);
+      return;
+    }
     let dx = x - g.start[0];
     let dy = y - g.start[1];
     if (!g.moved) {
@@ -354,25 +528,46 @@ export function PageEditor({
     setDragging(false);
     if (!g) return;
     if (g.moved) {
-      // The whole drag is one undo step.
+      // The whole drag (move or resize) is one undo step.
       lastKey.current = null;
       setHist((h) => ({ past: [...h.past, g.origEdits].slice(-100), future: [] }));
       return;
     }
+    if (g.type === 'resize') return;
     if (g.onClick === 'remove') setSelected(g.ids.filter((x) => x !== g.id));
     if (g.onClick === 'only') setSelected([g.id]);
   };
 
-  // Ctrl+Z / Ctrl+Y undo and redo, Delete removes the selection, Escape clears it.
-  // Never while typing in a field, where the browser's own text undo applies.
+  // Ctrl+Z / Ctrl+Y undo and redo, Delete removes the selection, arrows nudge it, Escape
+  // closes the Sign menu, then cancels placing, then clears the selection. Never while
+  // typing in a field (the browser's own text undo applies) or while the Create
+  // signature dialog is open (it handles its own keys).
   const onKey = useRef<(e: KeyboardEvent) => void>(() => {});
   onKey.current = (e) => {
-    if (isTyping(e.target)) return;
+    if (creating || e.isComposing) return;
+    if (e.key === 'Escape') {
+      if (menuOpen) closeMenu();
+      else if (pending) (setPending(null), setMode('select'));
+      else if (!isTyping(e.target)) setSelected([]);
+      return;
+    }
+    // Nothing else while a drag is in progress: the drag rebuilds the edits from its start state.
+    if (gesture.current || menuOpen || isTyping(e.target)) return;
+    // Keyboard alternative to clicking: Enter places a waiting signature in the middle of the page.
+    if (e.key === 'Enter' && pending && !(e.target instanceof Element && e.target.closest('button, a, [role="radio"]'))) {
+      e.preventDefault();
+      placeMark(pending, view.width / 2, view.height / 2);
+      return;
+    }
     const key = e.key.toLowerCase();
     if ((e.ctrlKey || e.metaKey) && key === 'z' && !e.shiftKey) (e.preventDefault(), undo());
     else if ((e.ctrlKey || e.metaKey) && (key === 'y' || (key === 'z' && e.shiftKey))) (e.preventDefault(), redo());
     else if ((e.key === 'Delete' || e.key === 'Backspace') && selected.length) (e.preventDefault(), removeSelected());
-    else if (e.key === 'Escape') setSelected([]);
+    else if (NUDGE[e.key] && selected.length && !usesArrows(e.target)) {
+      e.preventDefault();
+      const step = e.shiftKey ? 10 : 1;
+      nudge(NUDGE[e.key][0] * step, NUDGE[e.key][1] * step);
+    }
   };
   useEffect(() => {
     const handler = (e: KeyboardEvent) => onKey.current(e);
@@ -383,10 +578,32 @@ export function PageEditor({
   /* ---------- Render ---------- */
 
   const single = selEdits.length === 1 ? selEdits[0] : null;
-  const sameSize = selEdits.every((e) => e.fontSize === selEdits[0]?.fontSize);
-  const sameColor = selEdits.every((e) => e.color === selEdits[0]?.color);
+  const singleText = single && isTextEdit(single) ? single : null;
+  const singleImage = single && isImageEdit(single) ? single : null;
+  const selTexts = selEdits.filter(isTextEdit);
+  const sameSize = selTexts.every((e) => e.fontSize === selTexts[0]?.fontSize);
+  const sameColor = selTexts.every((e) => e.color === selTexts[0]?.color);
+  const selLabel =
+    selTexts.length === selEdits.length
+      ? `${selEdits.length} text boxes selected`
+      : selTexts.length === 0
+        ? `${selEdits.length} signatures selected`
+        : `${selEdits.length} items selected`;
+
+  /** Sets a signature's printed width in points, keeping its top-left corner (on screen) and aspect ratio. */
+  const setImageWidth = (img: ImageEdit, widthPt: number) => {
+    const box = boxOf(img);
+    // View units are physical points, so the width in points is the view-box width.
+    const w = Math.min(Math.max(MIN_MARK_WIDTH, widthPt), view.width);
+    const h = (w * img.h) / img.w;
+    updateImage(img.id, imageFromViewBox(view, { x: box.x, y: box.y, w, h }), `width:${img.id}`);
+  };
 
   const dirty = edits !== item.edits || savedName !== item.name;
+  const chooseTool = (m: Mode) => {
+    setPending(null);
+    setMode(m);
+  };
 
   return (
     <div
@@ -412,25 +629,60 @@ export function PageEditor({
             onBlur={() => !name.trim() && setName(defaultName)}
             onKeyDown={(e) => e.key === 'Enter' && e.currentTarget.blur()}
           />
-          <div className="editor-group" role="radiogroup" aria-label="Tool">
-            <button
-              role="radio"
-              aria-checked={mode === 'select'}
-              className={`btn lg pill${mode === 'select' ? ' active' : ''}`}
-              onClick={() => setMode('select')}
-              title="Select and move text, or click existing text to change it"
-            >
-              Edit text
-            </button>
-            <button
-              role="radio"
-              aria-checked={mode === 'add'}
-              className={`btn lg pill${mode === 'add' ? ' active' : ''}`}
-              onClick={() => setMode('add')}
-              title="Click on the page to place a new text box"
-            >
-              Add text
-            </button>
+          <div className="editor-group">
+            <div className="editor-group" role="radiogroup" aria-label="Tool">
+              <button
+                role="radio"
+                aria-checked={mode === 'select'}
+                className={`btn lg pill${mode === 'select' ? ' active' : ''}`}
+                onClick={() => chooseTool('select')}
+                title="Select and move text and signatures, or click existing text to change it"
+              >
+                Edit text
+              </button>
+              <button
+                role="radio"
+                aria-checked={mode === 'add'}
+                className={`btn lg pill${mode === 'add' ? ' active' : ''}`}
+                onClick={() => chooseTool('add')}
+                title="Click on the page to place a new text box"
+              >
+                Add text
+              </button>
+            </div>
+            <div className="sign-anchor">
+              <button
+                ref={signButton}
+                data-sign-toggle
+                className={`btn lg pill${mode === 'sign' || menuOpen ? ' active' : ''}`}
+                aria-haspopup="dialog"
+                aria-expanded={menuOpen}
+                onPointerEnter={() => void loadSignatureDialog().catch(() => {})}
+                onFocus={() => void loadSignatureDialog().catch(() => {})}
+                onClick={() => (menuOpen ? closeMenu() : setMenuOpen(true))}
+                title="Add your signature or initials"
+              >
+                <Icon name="sign" size={20} /> Sign
+              </button>
+              {menuOpen && (
+                <SignMenu
+                  marks={saved.marks}
+                  onPick={(m, byKeyboard) => {
+                    setNotice(null);
+                    chooseMark({ kind: m.kind, src: m.src, width: m.width, height: m.height }, byKeyboard);
+                  }}
+                  onRemove={(m) => {
+                    saved.remove(m.id);
+                    setNotice(null);
+                  }}
+                  onCreate={(kind) => {
+                    setMenuOpen(false);
+                    setCreating(kind);
+                  }}
+                  onClose={() => setMenuOpen(false)}
+                />
+              )}
+            </div>
           </div>
           <div className="editor-divider" aria-hidden />
           <div className="editor-group">
@@ -451,8 +703,9 @@ export function PageEditor({
                 <h3>How to edit</h3>
                 <p><strong>Change text:</strong> with <em>Edit text</em> on, click a highlighted piece of text on the page.</p>
                 <p><strong>Add text:</strong> choose <em>Add text</em>, then click where the new text should go.</p>
+                <p><strong>Sign:</strong> choose <em>Sign</em>, create or pick a signature or initials, then click where it should go. Drag a corner to resize it.</p>
                 <p><strong>Select:</strong> click a box. Hold Shift and click to select several.</p>
-                <p><strong>Move:</strong> drag a box from anywhere inside it. Hold Shift to move only horizontally or vertically. Red guides show when boxes line up.</p>
+                <p><strong>Move:</strong> drag a box from anywhere inside it. Hold Shift while dragging to move only horizontally or vertically. Red guides show when boxes line up. A signature, or several selected boxes, can also be moved with the arrow keys (Shift for bigger steps).</p>
                 <p><strong>Remove:</strong> select a box and press Delete.</p>
                 <p><strong>Rename the page:</strong> type a new name in the field on the left.</p>
               </div>
@@ -536,38 +789,56 @@ export function PageEditor({
                     ))}
                   {selUnion && <SelectionFrame box={selUnion} k={k} />}
                 </g>
+
+                {/* Resize handles of a single selected signature, above everything else. */}
+                {singleImage && <ResizeHandles box={boxOf(singleImage)} k={k} onPointerDown={(e, c) => onHandlePointerDown(e, singleImage, c)} />}
               </svg>
             </div>
           </div>
 
-          {ready && !runs.length && !selEdits.length && (
-            <p className="editor-note">This page has no selectable text (it may be a scan). You can still add text.</p>
+          {pending || notice ? (
+            <div className="editor-note">
+              {pending && (
+                <p role="status">
+                  Click where the {pending.kind === 'initials' ? 'initials' : 'signature'} should go, or press Enter to put it in the middle. Esc cancels.
+                </p>
+              )}
+              {notice && (
+                <p role="alert" className="sig-error">
+                  {notice}
+                </p>
+              )}
+            </div>
+          ) : (
+            ready &&
+            !runs.length &&
+            !selEdits.length && <p className="editor-note">This page has no selectable text (it may be a scan). You can still add text and signatures.</p>
           )}
 
-          {/* Properties of the selected text, floating over the page area. */}
-          {single ? (
-            <aside className="editor-props form" aria-label="Selected text">
-              <h3>{single.cover ? 'Replace text' : 'Text box'}</h3>
-              <textarea autoFocus rows={4} value={single.text} onChange={(e) => update([single.id], { text: e.target.value })} />
+          {/* Properties of the selection, floating over the page area. */}
+          {singleText ? (
+            <aside key={singleText.id} className="editor-props form" aria-label="Selected text">
+              <h3>{singleText.cover ? 'Replace text' : 'Text box'}</h3>
+              <textarea autoFocus rows={4} value={singleText.text} onChange={(e) => updateText([singleText.id], { text: e.target.value })} />
               <div className="row">
                 <label>
                   Size
-                  <input type="number" min={4} max={144} step={0.5} value={single.fontSize} onChange={(e) => update([single.id], { fontSize: Math.max(4, +e.target.value || 12) })} />
+                  <NumberField min={4} max={144} step={0.5} value={singleText.fontSize} onCommit={(n) => updateText([singleText.id], { fontSize: n })} />
                 </label>
                 <label>
                   Colour
-                  <input type="color" value={single.color} onChange={(e) => update([single.id], { color: e.target.value })} />
+                  <input type="color" value={singleText.color} onChange={(e) => updateText([singleText.id], { color: e.target.value })} />
                 </label>
               </div>
-              {single.cover && (
+              {singleText.cover && (
                 <div className="row">
                   <label className="check">
-                    <input type="checkbox" checked onChange={() => update([single.id], { cover: undefined })} />
+                    <input type="checkbox" checked onChange={() => updateText([singleText.id], { cover: undefined })} />
                     Hide original text
                   </label>
                   <label>
                     Cover
-                    <input type="color" value={single.cover.color} onChange={(e) => update([single.id], { cover: { ...single.cover!, color: e.target.value } })} />
+                    <input type="color" value={singleText.cover.color} onChange={(e) => updateText([singleText.id], { cover: { ...singleText.cover!, color: e.target.value } })} />
                   </label>
                 </div>
               )}
@@ -575,27 +846,49 @@ export function PageEditor({
                 <Icon name="trash" /> Remove this change
               </button>
             </aside>
-          ) : selEdits.length > 1 ? (
-            <aside className="editor-props form" aria-label="Selected text">
-              <h3>{selEdits.length} text boxes selected</h3>
-              <div className="row">
-                <label>
-                  Size
-                  <input
-                    type="number"
-                    min={4}
-                    max={144}
-                    step={0.5}
-                    placeholder="Mixed"
-                    value={sameSize ? selEdits[0].fontSize : ''}
-                    onChange={(e) => +e.target.value && update(selected, { fontSize: Math.max(4, +e.target.value) })}
-                  />
-                </label>
-                <label>
-                  Colour
-                  <input type="color" value={sameColor ? selEdits[0].color : '#000000'} onChange={(e) => update(selected, { color: e.target.value })} />
-                </label>
+          ) : singleImage ? (
+            <aside key={singleImage.id} className="editor-props form" aria-label="Selected signature">
+              <h3>Signature</h3>
+              <div className="sig-props-preview">
+                <img src={singleImage.src} alt="" />
               </div>
+              <label>
+                Width (pt)
+                <NumberField
+                  min={MIN_MARK_WIDTH}
+                  max={Math.floor(view.width)}
+                  step={1}
+                  value={Math.round(singleImage.w * unit * 10) / 10}
+                  onCommit={(n) => setImageWidth(singleImage, n)}
+                />
+              </label>
+              <p className="muted">Drag it to move, drag a corner to resize. Arrow keys move it too.</p>
+              <button className="btn" onClick={removeSelected}>
+                <Icon name="trash" /> Remove signature
+              </button>
+            </aside>
+          ) : selEdits.length > 1 ? (
+            <aside key={selected.join(',')} className="editor-props form" aria-label="Selection">
+              <h3>{selLabel}</h3>
+              {selTexts.length > 0 && (
+                <div className="row">
+                  <label>
+                    {selTexts.length < selEdits.length ? 'Text size' : 'Size'}
+                    <NumberField
+                      min={4}
+                      max={144}
+                      step={0.5}
+                      placeholder="Mixed"
+                      value={sameSize ? selTexts[0].fontSize : null}
+                      onCommit={(n) => updateText(selected, { fontSize: n })}
+                    />
+                  </label>
+                  <label>
+                    {selTexts.length < selEdits.length ? 'Text colour' : 'Colour'}
+                    <input type="color" value={sameColor ? selTexts[0].color : '#000000'} onChange={(e) => updateText(selected, { color: e.target.value })} />
+                  </label>
+                </div>
+              )}
               <button className="btn" onClick={removeSelected}>
                 <Icon name="trash" /> Remove {selEdits.length} changes
               </button>
@@ -603,14 +896,102 @@ export function PageEditor({
           ) : null}
         </div>
       </div>
+
+      {creating && (
+        <Suspense fallback={<div className="modal-backdrop" aria-busy />}>
+          <SignatureDialog
+            kind={creating}
+            onDone={onCreated}
+            onClose={() => {
+              setCreating(null);
+              signButton.current?.focus();
+            }}
+          />
+        </Suspense>
+      )}
     </div>
   );
 }
 
-/** View-space point → PDF user space. */
-function userPoint(view: PageView, vx: number, vy: number): [number, number] {
-  const [, , , , e, f] = view.transform;
-  return viewDeltaToUser(view.transform, vx - e, vy - f);
+/**
+ * Number input that applies a value as soon as it is valid, but lets the user type
+ * through out-of-range intermediate values ("1" on the way to "150") and only clamps
+ * them when the field is left or Enter is pressed. An empty field restores the value.
+ */
+function NumberField({
+  value,
+  min,
+  max,
+  step,
+  placeholder,
+  onCommit,
+}: {
+  value: number | null;
+  min: number;
+  max: number;
+  step: number;
+  placeholder?: string;
+  onCommit: (n: number) => void;
+}) {
+  const [draft, setDraft] = useState<string | null>(null);
+  // A change from elsewhere (dragging a corner, Undo) replaces a half-typed value.
+  // Live commits of the draft itself leave it alone.
+  const lastValue = useRef(value);
+  if (value !== lastValue.current) {
+    lastValue.current = value;
+    if (draft !== null && parseFloat(draft) !== value) setDraft(null);
+  }
+  const finish = () => {
+    if (draft === null) return;
+    const n = parseFloat(draft);
+    if (Number.isFinite(n)) onCommit(Math.min(max, Math.max(min, n)));
+    setDraft(null);
+  };
+  return (
+    <input
+      type="number"
+      min={min}
+      max={max}
+      step={step}
+      placeholder={placeholder}
+      value={draft ?? (value === null ? '' : value)}
+      onChange={(e) => {
+        setDraft(e.target.value);
+        const n = parseFloat(e.target.value);
+        if (Number.isFinite(n) && n >= min && n <= max) onCommit(n);
+      }}
+      onBlur={finish}
+      onKeyDown={(e) => e.key === 'Enter' && finish()}
+    />
+  );
+}
+
+/** Invisible, generously sized grab areas on the four corners of a box (the visible handles are drawn by SelectionFrame). */
+function ResizeHandles({ box, k, onPointerDown }: { box: Rect; k: number; onPointerDown: (e: React.PointerEvent, corner: Corner) => void }) {
+  const s = HANDLE_HIT_PX * k;
+  const corners: Array<[number, number, string]> = [
+    [box.x, box.y, 'nwse-resize'],
+    [box.x + box.w, box.y, 'nesw-resize'],
+    [box.x, box.y + box.h, 'nesw-resize'],
+    [box.x + box.w, box.y + box.h, 'nwse-resize'],
+  ];
+  return (
+    <g>
+      {corners.map(([x, y, cursor], i) => (
+        <rect
+          key={i}
+          className="resize-hit"
+          x={x - s / 2}
+          y={y - s / 2}
+          width={s}
+          height={s}
+          style={{ cursor }}
+          onPointerDown={(e) => onPointerDown(e, i as Corner)}
+          onClick={(e) => e.stopPropagation()}
+        />
+      ))}
+    </g>
+  );
 }
 
 /** Selection rectangle with corner handles and a W × H size label, Figma style. */
