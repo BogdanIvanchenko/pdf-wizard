@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import type { CSSProperties } from 'react';
 import {
   DndContext,
   DragOverlay,
@@ -22,7 +23,7 @@ import { CompressDialog, TextPageDialog } from './components/Dialogs';
 import { Icon } from './components/Icon';
 
 type Dialog =
-  | { kind: 'edit-pdf'; pageId: string }
+  | { kind: 'edit-pdf'; pageId: string; tool?: 'sign' }
   | { kind: 'text-page'; pane: PaneId; item: TextPageItem; isNew: boolean }
   | { kind: 'compress' }
   | null;
@@ -170,9 +171,9 @@ export function App() {
 
   // A drop can land on the dragged card itself and fire a click; that click must not open the page.
   const dragEndedAt = useRef(0);
-  const openPage = (pane: PaneId, item: PageItem) => {
+  const openPage = (pane: PaneId, item: PageItem, tool?: 'sign') => {
     if (Date.now() - dragEndedAt.current < 300) return;
-    if (item.kind === 'pdf') setDialog({ kind: 'edit-pdf', pageId: item.id });
+    if (item.kind === 'pdf') setDialog({ kind: 'edit-pdf', pageId: item.id, tool });
     else setDialog({ kind: 'text-page', pane, item, isNew: false });
   };
 
@@ -244,7 +245,11 @@ export function App() {
             </button>
             <label className="zoom" title="Thumbnail size">
               <span>Size</span>
-              <input type="range" min={100} max={320} step={10} value={thumbWidth} onChange={(e) => setThumbWidth(+e.target.value)} />
+              <input
+                type="range" min={100} max={320} step={10} value={thumbWidth}
+                onChange={(e) => setThumbWidth(+e.target.value)}
+                style={{ '--fill': (thumbWidth - 100) / (320 - 100) } as CSSProperties}
+              />
             </label>
             <button className="icon-btn" onClick={undo} disabled={!canUndo} title="Undo (Ctrl+Z)">
               <Icon name="undo" />
@@ -311,6 +316,7 @@ export function App() {
                 addFiles(id, files);
               }}
               onEditPage={(item) => openPage(id, item)}
+              onSignPage={(item) => openPage(id, item, 'sign')}
               onDeletePage={deletePage}
               onCopyAcross={copyAcross}
             />
@@ -332,6 +338,7 @@ export function App() {
           item={editing.item}
           view={ws.docs[editing.item.docId].pages[editing.item.pageIndex]}
           defaultName={`Page ${editing.index + 1}`}
+          initialTool={dialog?.kind === 'edit-pdf' ? dialog.tool : undefined}
           onClose={() => setDialog(null)}
           onSave={(edits, name) => {
             update((w) => replacePage(w, { ...(editing.item as PdfPageItem), edits, name }));

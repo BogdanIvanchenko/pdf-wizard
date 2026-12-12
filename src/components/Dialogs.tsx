@@ -1,22 +1,42 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import type { TextPageItem } from '../types';
 import { PAGE_SIZES } from '../types';
 import { Icon } from './Icon';
 import { TextPageSvg } from './PagePreview';
 
-export function Modal({ title, onClose, children, wide }: { title: string; onClose: () => void; children: ReactNode; wide?: boolean }) {
+export function Modal({
+  title,
+  onClose,
+  children,
+  wide,
+  confirmClose,
+}: {
+  title: string;
+  onClose: () => void;
+  children: ReactNode;
+  wide?: boolean;
+  /** When set, Escape and clicks outside the dialog ask this question before closing (the × button closes directly). */
+  confirmClose?: string;
+}) {
+  const dismiss = () => {
+    if (confirmClose && !window.confirm(confirmClose)) return;
+    onClose();
+  };
+  const dismissRef = useRef(dismiss);
+  dismissRef.current = dismiss;
   useEffect(() => {
-    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && onClose();
+    // Escape while composing with an IME cancels the composition, not the dialog.
+    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && !e.isComposing && dismissRef.current();
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [onClose]);
+  }, []);
   return (
-    <div className="modal-backdrop" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
+    <div className="modal-backdrop" onMouseDown={(e) => e.target === e.currentTarget && dismiss()}>
       <div className={`modal${wide ? ' wide' : ''}`} role="dialog" aria-modal aria-label={title}>
         <header className="modal-head">
           <h2>{title}</h2>
-          <button className="icon-btn" onClick={onClose} title="Close">
+          <button className="icon-btn" onClick={onClose} title="Close" aria-label="Close">
             <Icon name="close" />
           </button>
         </header>

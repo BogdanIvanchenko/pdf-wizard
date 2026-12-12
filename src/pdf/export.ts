@@ -2,8 +2,9 @@
  * Builds the output PDF of a pane with pdf-lib, entirely in the browser.
  */
 import { PDFDocument, StandardFonts, degrees, rgb } from 'pdf-lib';
-import type { PDFFont, PDFPage } from 'pdf-lib';
-import type { Pane, SourceDoc, TextEdit, TextPageItem } from '../types';
+import type { PDFFont, PDFImage, PDFPage } from 'pdf-lib';
+import type { ImageEdit, Pane, PageEdit, SourceDoc, TextEdit, TextPageItem } from '../types';
+import { isImageEdit } from '../types';
 import { LINE_HEIGHT, TEXT_PAGE_MARGIN, textAxes } from './geometry';
 
 export class ExportError extends Error {}
@@ -39,7 +40,34 @@ class Fonts {
   }
 }
 
-async function drawEdit(page: PDFPage, edit: TextEdit, fonts: Fonts) {
+/** Each embedPng call adds a new image object, so a signature used on many pages is embedded once and reused. */
+class Images {
+  private cache = new Map<string, Promise<PDFImage>>();
+  constructor(private out: PDFDocument) {}
+
+  get(src: string): Promise<PDFImage> {
+    let img = this.cache.get(src);
+    if (!img) {
+      img = this.out.embedPng(src).catch(() => {
+        throw new ExportError('A signature image could not be added to the PDF.');
+      });
+      this.cache.set(src, img);
+    }
+    return img;
+  }
+}
+
+async function drawImageEdit(page: PDFPage, edit: ImageEdit, images: Images) {
+  // pdf-lib rotates about (x, y), the image's bottom-left corner, like the SVG preview.
+  page.drawImage(await images.get(edit.src), { x: edit.x, y: edit.y, width: edit.w, height: edit.h, rotate: degrees(edit.rotate) });
+}
+
+async function drawEdit(page: PDFPage, edit: PageEdit, fonts: Fonts, images: Images) {
+  if (isImageEdit(edit)) return drawImageEdit(page, edit, images);
+  return drawTextEdit(page, edit, fonts);
+}
+
+async function drawTextEdit(page: PDFPage, edit: TextEdit, fonts: Fonts) {
   if (edit.cover) {
     const c = edit.cover;
     page.drawRectangle({ x: c.x, y: c.y, width: c.w, height: c.h, color: hexToRgb(c.color) });
@@ -103,6 +131,7 @@ export async function exportPane(pane: Pane, docs: Record<string, SourceDoc>): P
   if (!pane.pages.length) throw new ExportError('There are no pages to save.');
   const out = await PDFDocument.create();
   const fonts = new Fonts(out);
+  const images = new Images(out);
 
   // Copy all pages needed from each source in ONE copyPages call, so shared
   // resources (fonts, images) are copied once instead of once per page.
@@ -133,7 +162,7 @@ export async function exportPane(pane: Pane, docs: Record<string, SourceDoc>): P
     const n = cursor.get(item.docId) ?? 0;
     cursor.set(item.docId, n + 1);
     const page = out.addPage(copied.get(item.docId)![n]);
-    for (const edit of item.edits) await drawEdit(page, edit, fonts);
+    for (const edit of item.edits) await drawEdit(page, edit, fonts, images);
   }
 
   out.setProducer('PDF Wizard');

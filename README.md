@@ -13,10 +13,13 @@ A web app for working with PDF files: reorder, remove, edit and add pages, merge
 | Add a text-only page | **Text page** button. Long text continues onto extra pages |
 | Merge PDFs | **Add PDF** (or drop several files) to append their pages, then **Save PDF** |
 | Compare two PDFs | **Compare PDFs** opens a split view. Drag pages between the two sides to move them, or use the arrow icon to copy |
+| Sign a page | Pen icon on a page (hover), or **Sign** in the page editor. Type your name in a handwriting style, draw it, or upload a photo or scan (the paper is removed). Click on the page to place it; drag to move, drag a corner to resize, arrow keys to nudge. Signatures and initials are kept in this browser for reuse |
 | Undo / redo | Toolbar buttons, Ctrl+Z / Ctrl+Y |
 | Compress | Top-bar button, placeholder ("coming soon"), see [Compression plan](#compression-plan) |
 
 **About text editing:** PDFs don't store editable paragraphs. "Replace text" paints a rectangle in the background colour over the original text and writes the new text on top. The original text is **hidden, not deleted**: it can still be selected or copied from the saved PDF. Don't rely on this to redact sensitive information.
+
+**About signing:** a signature is an image of your handwriting placed on the page (a simple electronic signature, like Acrobat Fill & Sign or Preview). It is not a certificate-based digital signature, so it doesn't prove who signed or that the file wasn't changed afterwards. Saved signatures live in the browser's `localStorage` for this site. On GitHub Pages every project of the same account shares one origin (`<user>.github.io`), so other Pages sites of that account could read them; use your own domain if that matters, or remove saved signatures from the Sign menu (×).
 
 ## Tech stack
 

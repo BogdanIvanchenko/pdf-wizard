@@ -50,12 +50,37 @@ export interface TextEdit {
   cover?: Rect & { color: string };
 }
 
+/**
+ * An image placed on a page: a signature or initials. Like text, it is an
+ * overlay that is only drawn into the PDF on export.
+ */
+export interface ImageEdit {
+  id: string;
+  kind: 'image';
+  /** Bottom-left corner of the image in its own (upright) frame. */
+  x: number;
+  y: number;
+  /** Size in points, in the image's own frame. */
+  w: number;
+  h: number;
+  /** Degrees counter-clockwise in user space, same convention as TextEdit.rotate (the page's display rotation, so it looks upright). */
+  rotate: number;
+  /** Trimmed transparent PNG as a data URL. */
+  src: string;
+}
+
+/** Text edits predate image edits and carry no `kind`. */
+export type PageEdit = TextEdit | ImageEdit;
+
+export const isImageEdit = (e: PageEdit): e is ImageEdit => (e as ImageEdit).kind === 'image';
+export const isTextEdit = (e: PageEdit): e is TextEdit => !isImageEdit(e);
+
 export interface PdfPageItem {
   id: string;
   kind: 'pdf';
   docId: string;
   pageIndex: number;
-  edits: TextEdit[];
+  edits: PageEdit[];
   /** Name the user gave the page in the editor. Unset means the default "Page N". */
   name?: string;
 }

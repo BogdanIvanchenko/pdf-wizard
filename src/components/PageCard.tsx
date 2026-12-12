@@ -1,6 +1,7 @@
 import { useSortable } from '@dnd-kit/sortable';
 import { CSS } from '@dnd-kit/utilities';
 import type { PageItem, SourceDoc } from '../types';
+import { isImageEdit } from '../types';
 import { PagePreview } from './PagePreview';
 import { Icon } from './Icon';
 
@@ -11,15 +12,18 @@ interface Props {
   width: number;
   sourceLabel?: string;
   onEdit: () => void;
+  /** Only PDF pages can be signed. */
+  onSign?: () => void;
   onDelete: () => void;
   onCopyAcross?: () => void;
   copyDirection?: 'left' | 'right';
 }
 
 export function PageCard(props: Props) {
-  const { item, number, docs, width, sourceLabel, onEdit, onDelete, onCopyAcross, copyDirection } = props;
+  const { item, number, docs, width, sourceLabel, onEdit, onSign, onDelete, onCopyAcross, copyDirection } = props;
   const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({ id: item.id });
-  const edited = item.kind === 'pdf' && item.edits.length > 0;
+  const signed = item.kind === 'pdf' && item.edits.some(isImageEdit);
+  const edited = item.kind === 'pdf' && item.edits.some((e) => !isImageEdit(e));
 
   return (
     <div
@@ -36,6 +40,11 @@ export function PageCard(props: Props) {
         <button className="icon-btn" title={item.kind === 'text' ? 'Edit text page' : 'Edit text on page'} onClick={onEdit}>
           <Icon name="edit" />
         </button>
+        {onSign && (
+          <button className="icon-btn" title="Sign this page" onClick={onSign}>
+            <Icon name="sign" />
+          </button>
+        )}
         {onCopyAcross && (
           <button className="icon-btn" title={`Copy to the ${copyDirection} document`} onClick={onCopyAcross}>
             <Icon name={copyDirection === 'left' ? 'copyLeft' : 'copyRight'} />
@@ -49,6 +58,7 @@ export function PageCard(props: Props) {
         <span className="page-num">{number}</span>
         {item.kind === 'text' && <span className="tag">text</span>}
         {edited && <span className="tag accent">edited</span>}
+        {signed && <span className="tag accent">signed</span>}
         {item.kind === 'pdf' && item.name ? (
           <span className="page-name" title={sourceLabel ? `${item.name} (${sourceLabel})` : item.name}>{item.name}</span>
         ) : (

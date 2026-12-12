@@ -1,4 +1,5 @@
-/* Dark-only theme: pure black background, blue accent, white button labels. */
+/* Dark-only theme: pure black background, blue accent for focus and selection,
+   white primary buttons with black labels. */
 :root {
   --bg: #000000;
   --surface: #000000;
@@ -14,6 +15,14 @@
   --accent-hover: #4174d6;
   --accent-ink: #ffffff;
   --accent-soft: rgb(49 102 202 / 30%);
+  /* Secondary buttons: solid greys matching how the translucent --btn-2 tint looks
+     on a dialog (--surface-raised), so buttons look the same on any background. */
+  --btn: #2c2c2c;
+  --btn-hover: #3a3a3a;
+  /* Primary and pressed (active) buttons. */
+  --primary: #ffffff;
+  --primary-hover: #e3e3e3;
+  --primary-ink: #000000;
   --focus: #5b8cf0;
   --danger: #ff6b6b;
   --shadow: 0 1px 2px rgb(0 0 0 / 60%), 0 4px 14px rgb(0 0 0 / 50%);
@@ -49,27 +58,45 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .logo { display: grid; place-items: center; width: 32px; height: 32px; border-radius: 8px; background: var(--accent); color: var(--accent-ink); }
 .top-tools { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .zoom { display: flex; align-items: center; gap: 8px; color: var(--muted); font-size: 13px; padding: 0 6px; }
-.zoom input { width: 110px; accent-color: var(--accent); }
+/* Size slider: white fill and thumb on a 12% white track. --fill (0–1) is set inline
+   from the value; the fill stop follows the thumb's centre, not the track's ends. */
+.zoom input {
+  --thumb: 18px;
+  width: 110px; height: var(--thumb); margin: 0; background: transparent; cursor: pointer;
+  -webkit-appearance: none; appearance: none;
+}
+.zoom input::-webkit-slider-runnable-track {
+  height: 6px; border-radius: 99px;
+  background: linear-gradient(to right,
+    #fff calc(var(--thumb) / 2 + (100% - var(--thumb)) * var(--fill, 0)),
+    rgb(255 255 255 / 12%) 0);
+}
+.zoom input::-webkit-slider-thumb {
+  -webkit-appearance: none; appearance: none;
+  width: var(--thumb); height: var(--thumb); margin-top: calc((6px - var(--thumb)) / 2);
+  border: 0; border-radius: 50%; background: #fff;
+}
+.zoom input::-moz-range-track { height: 6px; border-radius: 99px; background: rgb(255 255 255 / 12%); }
+.zoom input::-moz-range-progress { height: 6px; border-radius: 99px; background: #fff; }
+.zoom input::-moz-range-thumb { width: var(--thumb); height: var(--thumb); border: 0; border-radius: 50%; background: #fff; }
 
 /* ---------- Buttons ---------- */
 .btn {
   display: inline-flex; align-items: center; gap: 6px; height: 34px; padding: 0 12px;
-  border: 0; border-radius: 8px; background: var(--btn-2); color: #fff;
+  border: 0; border-radius: 8px; background: var(--btn); color: #fff;
   cursor: pointer; white-space: nowrap; font-weight: 500;
 }
-.btn:hover:not(:disabled) { background: var(--btn-2-hover); }
+.btn:hover:not(:disabled) { background: var(--btn-hover); }
 .btn:disabled { opacity: 0.4; cursor: default; }
 .btn.icon-only { width: 34px; padding: 0; justify-content: center; }
-.btn.primary { background: var(--accent); color: var(--accent-ink); }
-.btn.primary:hover:not(:disabled) { background: var(--accent-hover); }
-.btn.active { background: var(--accent); color: #fff; }
-.btn.active:hover:not(:disabled) { background: var(--accent-hover); }
-.badge { background: #fff; color: var(--accent); border-radius: 99px; padding: 0 7px; font-size: 12px; font-weight: 600; line-height: 18px; }
+.btn.primary, .btn.active { background: var(--primary); color: var(--primary-ink); }
+.btn.primary:hover:not(:disabled), .btn.active:hover:not(:disabled) { background: var(--primary-hover); }
+.badge { background: var(--primary); color: var(--primary-ink); border-radius: 99px; padding: 0 7px; font-size: 12px; font-weight: 600; line-height: 18px; }
 .icon-btn {
   display: inline-grid; place-items: center; width: 32px; height: 32px; border: 0; border-radius: 8px;
   background: transparent; cursor: pointer; color: #fff;
 }
-.icon-btn:hover:not(:disabled) { background: var(--btn-2-hover); }
+.icon-btn:hover:not(:disabled) { background: var(--btn-hover); }
 .icon-btn:disabled { opacity: 0.35; cursor: default; }
 .icon-btn.danger:hover { color: var(--danger); }
 
@@ -243,6 +270,8 @@ button, input, select, textarea { font: inherit; color: inherit; }
   padding: 16px; border-radius: 12px; background: var(--surface-raised); box-shadow: var(--shadow-lift);
 }
 .editor-props h3 { margin: 0; font-size: 13px; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); }
+.editor-note p { margin: 0; }
+.editor-note p + p { margin-top: 4px; }
 .editor-note {
   position: absolute; left: 50%; bottom: 12px; transform: translateX(-50%); margin: 0; max-width: calc(100% - 24px);
   background: var(--surface-raised); box-shadow: var(--shadow-lift); padding: 8px 14px; border-radius: 10px; font-size: 13px;
@@ -256,16 +285,91 @@ button, input, select, textarea { font: inherit; color: inherit; }
   .editor-props { left: 12px; right: 12px; width: auto; top: auto; bottom: 12px; max-height: 50%; }
 }
 
+/* ---------- Signatures ---------- */
+.mode-sign .stage-svg { cursor: crosshair; }
+.mode-sign .edit-hit { pointer-events: none; }
+.resize-hit { fill: transparent; }
+.sig-props-preview { background: #fff; border-radius: 8px; padding: 8px; display: grid; place-items: center; }
+.sig-props-preview img { display: block; max-width: 100%; max-height: 64px; }
+
+/* Sign menu: popover under the editor's Sign button. */
+.sign-anchor { position: relative; display: flex; }
+.sign-menu {
+  position: absolute; top: calc(100% + 8px); right: 0; z-index: 20; width: 300px; max-height: 60vh; overflow: auto;
+  display: flex; flex-direction: column; gap: 14px; padding: 14px;
+  border-radius: 12px; background: #2a2a2a; box-shadow: var(--shadow-lift);
+}
+.sign-group { display: flex; flex-direction: column; gap: 8px; }
+.sign-group h4 { margin: 0; font-size: 12px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); }
+.sign-item { position: relative; }
+.sign-pick {
+  display: grid; place-items: center; width: 100%; height: 64px; padding: 8px; border: 2px solid transparent; border-radius: 8px;
+  background: #fff; cursor: pointer;
+}
+.sign-pick:hover { border-color: var(--line-strong); }
+.sign-pick img { display: block; max-width: 100%; max-height: 44px; }
+.sign-forget { position: absolute; top: 4px; right: 4px; width: 24px; height: 24px; color: #000; opacity: 0.55; }
+.sign-forget:hover:not(:disabled) { opacity: 1; background: rgb(0 0 0 / 8%); }
+.sign-new { justify-content: center; }
+
+/* Create signature dialog. */
+.modal:has(.sig-dialog) { width: min(600px, 100%); }
+.sig-dialog { padding: 18px; }
+.sig-tabs { display: flex; gap: 4px; padding: 4px; border-radius: 10px; background: var(--surface-2); }
+.sig-tab {
+  flex: 1; height: 34px; border: 0; border-radius: 7px; background: transparent; color: var(--muted); font-weight: 500; cursor: pointer;
+}
+.sig-tab:hover { color: var(--text); }
+.sig-tab.active { background: var(--primary); color: var(--primary-ink); }
+.sig-panel { display: flex; flex-direction: column; gap: 12px; }
+.sig-panel[hidden] { display: none; }
+.form input.sig-name {
+  border: 1px solid var(--line-strong); border-radius: 8px; padding: 8px 10px; background: var(--surface-2); width: 100%; font-size: 15px;
+}
+.sig-fonts { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.form .sig-font {
+  position: relative; display: grid; place-items: center; height: 72px; padding: 0 10px; border: 2px solid transparent; border-radius: 10px;
+  background: #fff; cursor: pointer; overflow: hidden;
+}
+.form .sig-font.active { border-color: var(--focus); }
+.sig-font:has(input:focus-visible) { outline: 2px solid var(--focus); outline-offset: 2px; }
+.sig-font input { position: absolute; opacity: 0; pointer-events: none; }
+.sig-font span { font-size: 30px; line-height: 1.3; padding: 0 0.4em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
+.sig-pad { position: relative; border-radius: 10px; background: #fff; }
+.sig-pad canvas { display: block; width: 100%; height: 200px; touch-action: none; cursor: crosshair; }
+.sig-pad-line { position: absolute; left: 8%; right: 8%; bottom: 46px; border-bottom: 1px dashed #b8b8b8; pointer-events: none; }
+.sig-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.form .sig-drop {
+  position: relative; display: grid; place-items: center; min-height: 72px; padding: 12px; text-align: center;
+  border: 2px dashed var(--line-strong); border-radius: 10px; background: var(--surface-2); color: var(--text); font-size: 13px; cursor: pointer;
+}
+.sig-drop:hover { border-color: var(--text); }
+.sig-drop:has(input:focus-visible) { outline: 2px solid var(--focus); outline-offset: 2px; }
+.sig-drop input { position: absolute; inset: 0; opacity: 0; cursor: pointer; }
+.sig-preview { display: grid; place-items: center; min-height: 100px; padding: 12px; border-radius: 10px; background: #fff; }
+.sig-preview img { display: block; max-width: 100%; max-height: 160px; }
+.sig-inks { display: flex; align-items: center; gap: 10px; }
+.form .sig-ink { flex: none; display: block; cursor: pointer; }
+.sig-ink input { position: absolute; opacity: 0; pointer-events: none; }
+.sig-ink span { display: block; width: 24px; height: 24px; border-radius: 50%; box-shadow: 0 0 0 2px var(--surface-raised), 0 0 0 3px var(--line-strong); }
+.sig-ink.active span { box-shadow: 0 0 0 2px var(--surface-raised), 0 0 0 4px #fff; }
+.sig-ink:has(input:focus-visible) span { outline: 2px solid var(--focus); outline-offset: 4px; }
+.sig-error { margin: 0; color: var(--danger); font-size: 13px; }
+@media (max-width: 760px) {
+  .sign-menu { position: fixed; top: auto; bottom: 8px; left: 8px; right: 8px; width: auto; }
+  .sig-fonts { grid-template-columns: 1fr; }
+}
+
 /* ---------- Toasts ---------- */
 .toasts { position: fixed; bottom: 40px; left: 50%; transform: translateX(-50%); display: flex; flex-direction: column; gap: 8px; z-index: 100; align-items: center; }
 .toast { background: var(--surface-raised); color: #fff; border: 1px solid var(--line); padding: 10px 16px; border-radius: 10px; box-shadow: var(--shadow-lift); font-size: 13px; max-width: 90vw; }
 .toast.error { background: var(--danger); color: #fff; }
 .toast.snack { display: flex; align-items: center; gap: 16px; padding: 6px 6px 6px 16px; }
 .snack-action {
-  border: 0; border-radius: 6px; background: var(--btn-2); color: #fff; font-weight: 600;
+  border: 0; border-radius: 6px; background: var(--btn); color: #fff; font-weight: 600;
   padding: 6px 12px; cursor: pointer;
 }
-.snack-action:hover { background: var(--btn-2-hover); }
+.snack-action:hover { background: var(--btn-hover); }
 
 @media (max-width: 760px) {
   .panes.split { grid-template-columns: 1fr; grid-template-rows: 1fr 1fr; }
