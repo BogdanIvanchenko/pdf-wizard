@@ -218,11 +218,13 @@ button, input, select, textarea { font: inherit; color: inherit; }
   width: min(1000px, 100%); height: calc(100vh - 48px); display: flex; flex-direction: column; gap: 18px;
   padding: 16px; overflow: hidden;
 }
-.editor-head { display: flex; align-items: center; gap: 24px; flex-wrap: wrap; }
+/* Row 1: tools on the left, actions on the right. Row 2: the page name, full width. */
+.editor-head { display: flex; align-items: center; gap: 12px 24px; flex-wrap: wrap; }
+.editor-actions { margin-left: auto; }
 .editor-group { display: flex; align-items: center; gap: 8px; }
 .editor-divider { align-self: stretch; width: 1px; background: rgb(255 255 255 / 10%); }
 .editor-name {
-  flex: 1 1 160px; min-width: 120px; height: 34px; padding: 0 12px; border: 1px solid var(--btn-2); border-radius: 8px;
+  flex: 1 1 100%; min-width: 0; height: 34px; padding: 0 12px; border: 1px solid var(--btn-2); border-radius: 8px;
   background: transparent; font-weight: 500; text-overflow: ellipsis;
 }
 .editor-name:hover { border-color: var(--line-strong); }
@@ -276,7 +278,6 @@ button, input, select, textarea { font: inherit; color: inherit; }
   .editor-backdrop { padding: 8px; }
   .editor { height: calc(100vh - 16px); gap: 12px; padding: 12px; }
   .editor-head { gap: 12px; }
-  .editor-name { flex-basis: 100%; }
   .editor-divider { display: none; }
   .editor-props { left: 12px; right: 12px; width: auto; top: auto; bottom: 12px; max-height: 50%; }
 }
