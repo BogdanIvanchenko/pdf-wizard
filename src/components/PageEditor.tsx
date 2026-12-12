@@ -617,18 +617,6 @@ export function PageEditor({
     >
       <div className="editor" role="dialog" aria-modal aria-label={`Edit ${name.trim() || defaultName}`}>
         <header className="editor-head">
-          <input
-            className="editor-name"
-            value={name}
-            placeholder={defaultName}
-            maxLength={120}
-            aria-label="Page name"
-            title="Page name"
-            spellCheck={false}
-            onChange={(e) => setName(e.target.value)}
-            onBlur={() => !name.trim() && setName(defaultName)}
-            onKeyDown={(e) => e.key === 'Enter' && e.currentTarget.blur()}
-          />
           <div className="editor-group">
             <div className="editor-group" role="radiogroup" aria-label="Tool">
               <button
@@ -694,7 +682,7 @@ export function PageEditor({
             </button>
           </div>
           <div className="editor-divider" aria-hidden />
-          <div className="editor-group">
+          <div className="editor-group editor-actions">
             <div className="help-tip">
               <button className="btn icon-only" aria-label="How to edit" aria-describedby="editor-help">
                 <img src={helpIcon} width={18} height={18} alt="" />
@@ -715,6 +703,18 @@ export function PageEditor({
               Apply changes
             </button>
           </div>
+          <input
+            className="editor-name"
+            value={name}
+            placeholder={defaultName}
+            maxLength={120}
+            aria-label="Page name"
+            title="Page name"
+            spellCheck={false}
+            onChange={(e) => setName(e.target.value)}
+            onBlur={() => !name.trim() && setName(defaultName)}
+            onKeyDown={(e) => e.key === 'Enter' && e.currentTarget.blur()}
+          />
         </header>
 
         <div className="editor-viewport">
