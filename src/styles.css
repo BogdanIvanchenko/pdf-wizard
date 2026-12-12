@@ -222,15 +222,11 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .editor-group { display: flex; align-items: center; gap: 8px; }
 .editor-divider { align-self: stretch; width: 1px; background: rgb(255 255 255 / 10%); }
 .editor-name {
-  flex: 1 1 160px; min-width: 120px; height: 48px; padding: 0 16px; border: 1px solid var(--btn-2); border-radius: 10px;
-  background: transparent; font-size: 16px; line-height: 24px; font-weight: 500; text-overflow: ellipsis;
+  flex: 1 1 160px; min-width: 120px; height: 34px; padding: 0 12px; border: 1px solid var(--btn-2); border-radius: 8px;
+  background: transparent; font-weight: 500; text-overflow: ellipsis;
 }
 .editor-name:hover { border-color: var(--line-strong); }
 .editor-name:focus { outline: none; border-color: var(--accent); }
-/* Large buttons (48px): Edit text / Add text and undo/redo are pills, the rest have 10px corners. */
-.btn.lg { height: 48px; padding: 0 16px; gap: 8px; font-size: 16px; line-height: 24px; border-radius: 10px; }
-.btn.lg.icon-only { width: 48px; padding: 0; }
-.btn.lg.pill { border-radius: 28px; }
 .btn img { display: block; flex: none; }
 
 .help-tip { position: relative; display: flex; }

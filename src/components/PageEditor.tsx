@@ -634,7 +634,7 @@ export function PageEditor({
               <button
                 role="radio"
                 aria-checked={mode === 'select'}
-                className={`btn lg pill${mode === 'select' ? ' active' : ''}`}
+                className={`btn${mode === 'select' ? ' active' : ''}`}
                 onClick={() => chooseTool('select')}
                 title="Select and move text and signatures, or click existing text to change it"
               >
@@ -643,7 +643,7 @@ export function PageEditor({
               <button
                 role="radio"
                 aria-checked={mode === 'add'}
-                className={`btn lg pill${mode === 'add' ? ' active' : ''}`}
+                className={`btn${mode === 'add' ? ' active' : ''}`}
                 onClick={() => chooseTool('add')}
                 title="Click on the page to place a new text box"
               >
@@ -654,7 +654,7 @@ export function PageEditor({
               <button
                 ref={signButton}
                 data-sign-toggle
-                className={`btn lg pill${mode === 'sign' || menuOpen ? ' active' : ''}`}
+                className={`btn${mode === 'sign' || menuOpen ? ' active' : ''}`}
                 aria-haspopup="dialog"
                 aria-expanded={menuOpen}
                 onPointerEnter={() => void loadSignatureDialog().catch(() => {})}
@@ -662,7 +662,7 @@ export function PageEditor({
                 onClick={() => (menuOpen ? closeMenu() : setMenuOpen(true))}
                 title="Add your signature or initials"
               >
-                <Icon name="sign" size={20} /> Sign
+                <Icon name="sign" /> Sign
               </button>
               {menuOpen && (
                 <SignMenu
@@ -686,18 +686,18 @@ export function PageEditor({
           </div>
           <div className="editor-divider" aria-hidden />
           <div className="editor-group">
-            <button className="btn lg pill icon-only" onClick={undo} disabled={!hist.past.length} title="Undo (Ctrl+Z)" aria-label="Undo">
-              <img src={undoIcon} width={24} height={24} alt="" />
+            <button className="btn icon-only" onClick={undo} disabled={!hist.past.length} title="Undo (Ctrl+Z)" aria-label="Undo">
+              <img src={undoIcon} width={18} height={18} alt="" />
             </button>
-            <button className="btn lg pill icon-only" onClick={redo} disabled={!hist.future.length} title="Redo (Ctrl+Y)" aria-label="Redo">
-              <img src={redoIcon} width={24} height={24} alt="" />
+            <button className="btn icon-only" onClick={redo} disabled={!hist.future.length} title="Redo (Ctrl+Y)" aria-label="Redo">
+              <img src={redoIcon} width={18} height={18} alt="" />
             </button>
           </div>
           <div className="editor-divider" aria-hidden />
           <div className="editor-group">
             <div className="help-tip">
-              <button className="btn lg icon-only" aria-label="How to edit" aria-describedby="editor-help">
-                <img src={helpIcon} width={24} height={24} alt="" />
+              <button className="btn icon-only" aria-label="How to edit" aria-describedby="editor-help">
+                <img src={helpIcon} width={18} height={18} alt="" />
               </button>
               <div className="tooltip" role="tooltip" id="editor-help">
                 <h3>How to edit</h3>
@@ -710,8 +710,8 @@ export function PageEditor({
                 <p><strong>Rename the page:</strong> type a new name in the field on the left.</p>
               </div>
             </div>
-            <button className="btn lg" onClick={onClose}>Cancel</button>
-            <button className="btn lg primary" onClick={() => onSave(edits, savedName)}>
+            <button className="btn" onClick={onClose}>Cancel</button>
+            <button className="btn primary" onClick={() => onSave(edits, savedName)}>
               Apply changes
             </button>
           </div>
